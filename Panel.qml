@@ -68,6 +68,9 @@ Panel {
   readonly property string caldavStatusNotice: {
     if (previewCircledDates !== null || !service) return ""
     if (service.caldavError === "node-missing") return strings.t("caldav.nodeMissing")
+    if (service.caldavError === "credential-missing") return strings.t("caldav.credentialMissing")
+    if (service.caldavError === "credential-unreadable") return strings.t("caldav.credentialUnreadable")
+    if (service.caldavError === "credential-mode") return strings.t("caldav.credentialMode")
     if (service.caldavError === "credential-origin-missing") return strings.t("caldav.originMissing")
     if (service.caldavError === "credential-origin-invalid") return strings.t("caldav.originInvalid")
     if (service.caldavError === "credential-origin-not-allowed") return strings.t("caldav.originNotAllowed")

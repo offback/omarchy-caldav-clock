@@ -105,6 +105,8 @@ The shell polls every 15 minutes; unchanged ctags short-circuit event downloads.
 ## Troubleshooting
 
 - Missing `node`: install Node.js 18+ and restart the shell.
+- `credential-missing`: create `~/.config/omarchy/omarchy-caldav-clock/caldav.json` (0600) with `origin`, `username`, and `password` or `passwordCommand`.
+- `credential-unreadable`: make the credential file readable by your user and valid JSON; `credential-mode`: use a 0600 regular file (maximum 8192 bytes).
 - Missing or mismatched `origin`: use the exact HTTPS origin of every calendar URL, without a path or trailing slash.
 - Empty panel: verify collection URLs, app password, DAV paths and event windows; empty URL lists show nothing.
 - “Sync paused”: check connectivity, credentials and origin; previous events remain visible.

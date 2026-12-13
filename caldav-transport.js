@@ -114,9 +114,17 @@ function pinnedOrigin(value) {
   return originKey(value)
 }
 function readCredentials(file) {
-  const st = fs.lstatSync(file)
-  if (!st.isFile() || (st.mode & 0o077) !== 0 || st.size > 8192) throw Error('Credentials file must be a 0600 regular file')
-  const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+  let st
+  try { st = fs.lstatSync(file) } catch (e) {
+    if (e.code === 'ENOENT') throw failure('credential-missing', 'Create ~/.config/omarchy/omarchy-caldav-clock/caldav.json (0600) with "origin", "username" and "password" or "passwordCommand"')
+    throw failure('credential-unreadable', 'Make ~/.config/omarchy/omarchy-caldav-clock/caldav.json readable by your user')
+  }
+  if (!st.isFile() || (st.mode & 0o077) !== 0 || st.size > 8192) throw failure('credential-mode', 'Use a 0600 regular credential file (maximum 8192 bytes) at ~/.config/omarchy/omarchy-caldav-clock/caldav.json')
+  let data
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')) } catch (_) {
+    throw failure('credential-unreadable', 'Make ~/.config/omarchy/omarchy-caldav-clock/caldav.json readable and valid JSON')
+  }
+  if (!record(data)) throw failure('credential-unreadable', 'Make ~/.config/omarchy/omarchy-caldav-clock/caldav.json a valid JSON object')
   const origin = pinnedOrigin(data.origin)
   if (typeof data.username !== 'string' || !data.username || /[\r\n\x00-\x1f]/.test(data.username)) throw Error('Invalid username')
   let password = data.password

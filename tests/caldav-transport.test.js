@@ -152,6 +152,33 @@ test('rejects cross-origin href and embedded credentials', () => {
   assert.throws(() => transport.validUrl('https://user:pass@example.org/dav/'))
   assert.throws(() => transport.safeHref(url, 'https://evil.example/dav/'))
 })
+test('credential file failures are actionable and never issue requests or expose paths', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-credential-fail-'))
+  const file = path.join(dir, 'auth.json')
+  try {
+    for (const [prepare, code] of [
+      [() => {}, 'credential-missing'],
+      [() => fs.writeFileSync(file, '{}', { mode: 0o644 }), 'credential-mode'],
+      [() => { fs.chmodSync(file, 0o600); fs.writeFileSync(file, '{broken') }, 'credential-unreadable']
+    ]) {
+      prepare()
+      let calls = 0
+      // Redirect only credential path; leave the normal request boundary observable.
+      const original = fs.lstatSync
+      const originalRead = fs.readFileSync
+      fs.lstatSync = function (name, ...args) { return name === path.join(os.homedir(), '.config/omarchy/omarchy-caldav-clock/caldav.json') ? original.call(this, file, ...args) : original.call(this, name, ...args) }
+      fs.readFileSync = function (name, ...args) { return name === path.join(os.homedir(), '.config/omarchy/omarchy-caldav-clock/caldav.json') ? originalRead.call(this, file, ...args) : originalRead.call(this, name, ...args) }
+      try {
+        const result = transport.run(opts, { request() { calls++; return [] } })
+        assert.equal(result.code, code)
+        assert.equal(result.ok, false)
+        assert.equal(calls, 0)
+        assert.doesNotMatch(result.error, /ENOENT|EACCES|\/home\/|dav-credential-fail-/)
+      } finally { fs.lstatSync = original; fs.readFileSync = originalRead }
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('requires private credentials file; passwordCommand uses argument array', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-test-'))
   const file = path.join(dir, 'auth.json')
@@ -159,6 +186,6 @@ test('requires private credentials file; passwordCommand uses argument array', (
     fs.writeFileSync(file, JSON.stringify({ origin: 'https://example.org', username: 'user', passwordCommand: ['/bin/echo', 'secret'] }), { mode: 0o600 })
     assert.match(transport.readCredentials(file).config, /user:secret/)
     fs.chmodSync(file, 0o644)
-    assert.throws(() => transport.readCredentials(file), /0600/)
+    assert.throws(() => transport.readCredentials(file), e => e.code === 'credential-mode' && /0600/.test(e.message))
   } finally { fs.unlinkSync(file); fs.rmdirSync(dir) }
 })
