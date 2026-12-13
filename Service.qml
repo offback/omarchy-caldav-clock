@@ -448,9 +448,12 @@ Item {
       root.caldavLoading = false
       try {
         var response = JSON.parse(caldavOutput.text)
-        if (exitCode !== 0 || !response.ok || !Array.isArray(response.events)) throw Error(response.error || "CalDAV sync failed")
+        if (exitCode !== 0 || !response.ok || !Array.isArray(response.events)) {
+          root.caldavError = response.code || "configuration-failure"
+          return
+        }
         root.caldavEvents = response.events
-        root.caldavError = response.errors && response.errors.length ? "Some CalDAV calendars failed; previous events retained" : ""
+        root.caldavError = response.code || ""
         root.caldavReady = true
         root._caldavLastFetch = Date.now()
         root.rebuildEventMap()

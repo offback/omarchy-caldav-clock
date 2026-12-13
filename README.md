@@ -53,7 +53,11 @@ Configured in `~/.config/omarchy/shell.json` under the `ironsidexxvi.hey-clock` 
 | `caldavCircledCalendars` | Calendar collection URLs | `[]` | Circle every event in these calendars |
 | `caldavDayUrlTemplate` | HTTPS URL containing `{date}` | `""` | Optional date click target when HEY is disabled |
 
-CalDAV requires Node.js 18 or newer and curl. Put credentials **only** in `~/.config/omarchy/omarchy-hey-clock/caldav.json`, mode `0600` (and keep its directory private). Example: `{"username":"alice","password":"app-password"}` or `{"username":"alice","passwordCommand":["secret-tool","lookup","service","caldav"]}`. The command must print the password on stdout; never put a password in its arguments. Do not put credentials in shell settings. The worker creates 0600 temporary curl config/body files and removes them after each request. Polling runs every 15 minutes; unchanged ctags reuse a bounded 0600 snapshot at `~/.cache/omarchy-hey-clock/caldav-snapshots.json` for the same window and settings. Events remain visible if a refresh fails.
+CalDAV requires Node.js 18 or newer and curl. Put credentials **only** in `~/.config/omarchy/omarchy-hey-clock/caldav.json`, mode `0600` (and keep its directory private). The `origin` field is mandatory: existing installations must add this exact line inside the JSON object for the deployed Nextcloud host:
+
+    "origin":"https://cloud.example.com",
+
+For example: `{"origin":"https://cloud.example.com","username":"user","password":"app-password"}`. All calendar URLs must use that same HTTPS host and effective port; a missing origin disables network sync, and private/internal origins are refused. Alternatively use `"passwordCommand":["/usr/bin/secret-tool","lookup","service","caldav"]` in place of `password`; the executable must be an absolute executable path outside temporary directories. Helper arguments are visible in `ps`, so the secret belongs on stdout, never in argv. Do not put credentials in shell settings. The worker creates 0600 temporary curl config/body files and removes them after each request. Polling runs every 15 minutes; unchanged ctags reuse a bounded 0600 snapshot at `~/.cache/omarchy-hey-clock/caldav-snapshots.json` for the same window and settings. Events remain visible if a refresh fails.
 
 ## Keyboard Shortcuts (Calendar Open)
 

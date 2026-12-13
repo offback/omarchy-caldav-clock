@@ -13,5 +13,9 @@
   "hey.refresh": "Refresh HEY Calendar circles",
   "caldav.setup": "Configure CalDAV calendars and a private 0600 caldav.json credential file",
   "caldav.error": "CalDAV sync paused; previous events retained",
-  "caldav.nodeMissing": "CalDAV needs Node.js"
+  "caldav.nodeMissing": "CalDAV needs Node.js",
+  "caldav.originMissing": "Add \"origin\":\"https://cloud.example.com\" to ~/.config/omarchy/omarchy-hey-clock/caldav.json to resume CalDAV sync",
+  "caldav.originInvalid": "CalDAV credential origin must be an HTTPS host with no path or credentials",
+  "caldav.originNotAllowed": "CalDAV credential origin is not a public destination",
+  "caldav.passwordCommandInvalid": "CalDAV passwordCommand needs a trusted absolute executable path"
 }

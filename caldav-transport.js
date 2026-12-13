@@ -4,6 +4,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const net = require('node:net')
 const { spawnSync } = require('node:child_process')
 const dav = require('./caldav.js')
 const ical = require('./ical.js')
@@ -51,20 +52,56 @@ function safeHref(base, href) {
   if (u.origin !== new URL(base).origin) throw Error('Cross-origin DAV href')
   return validUrl(u.href)
 }
+function failure(code, message) { return Object.assign(new Error(message), { code }) }
+function originKey(url) {
+  const u = new URL(url)
+  return `${u.protocol}//${u.hostname.toLowerCase()}:${u.port || '443'}`
+}
+function pinnedOrigin(value) {
+  if (value === undefined) throw failure('credential-origin-missing', 'Add "origin":"https://cloud.example.com" to ~/.config/omarchy/omarchy-hey-clock/caldav.json')
+  if (typeof value !== 'string' || !/^https:\/\/[^/?#]+$/i.test(value)) throw failure('credential-origin-invalid', 'Invalid credential origin: use an HTTPS host with no path, query, fragment or userinfo')
+  let u
+  try { u = new URL(value) } catch (_) { throw failure('credential-origin-invalid', 'Invalid credential origin') }
+  if (u.protocol !== 'https:' || u.username || u.password || u.pathname !== '/' || u.search || u.hash || !u.hostname) throw failure('credential-origin-invalid', 'Invalid credential origin')
+  const host = u.hostname.toLowerCase()
+  const ip = net.isIP(host.replace(/^\[|\]$/g, ''))
+  if (ip === 4) {
+    const parts = host.split('.').map(Number)
+    if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127 || parts[0] === 169 && parts[1] === 254 || parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31 || parts[0] === 192 && (parts[1] === 168 || parts[1] === 0) || parts[0] >= 224 || parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127 || parts[0] === 198 && (parts[1] === 18 || parts[1] === 19) || parts[0] === 192 && parts[1] === 0 && parts[2] === 2 || parts[0] === 198 && parts[1] === 51 && parts[2] === 100 || parts[0] === 203 && parts[1] === 0 && parts[2] === 113) throw failure('credential-origin-not-allowed', 'Credential origin is not a global destination')
+  } else if (ip === 6) {
+    const address = host.slice(1, -1).toLowerCase()
+    // Permit only ordinary global unicast; exclude mapped, unique-local and link-local ranges.
+    if (!/^[23][0-9a-f]{3}:/.test(address) || address.includes('.') || address.startsWith('2001:db8:')) throw failure('credential-origin-not-allowed', 'Credential origin is not a global destination')
+  } else if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.') || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/.test(host)) {
+    throw failure('credential-origin-not-allowed', 'Credential origin is not a public DNS name')
+  }
+  return originKey(value)
+}
 function readCredentials(file) {
   const st = fs.lstatSync(file)
   if (!st.isFile() || (st.mode & 0o077) !== 0 || st.size > 8192) throw Error('Credentials file must be a 0600 regular file')
   const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const origin = pinnedOrigin(data.origin)
   if (typeof data.username !== 'string' || !data.username || /[\r\n\x00-\x1f]/.test(data.username)) throw Error('Invalid username')
   let password = data.password
   if (password === undefined) {
     if (!Array.isArray(data.passwordCommand) || !data.passwordCommand.length || data.passwordCommand.length > 8 || !data.passwordCommand.every(x => typeof x === 'string' && x.length > 0 && x.length < 512 && !/[\x00-\x1f]/.test(x))) throw Error('Invalid passwordCommand')
-    const result = spawnSync(data.passwordCommand[0], data.passwordCommand.slice(1), { encoding: 'utf8', timeout: 5000, maxBuffer: 8192 })
+    const executable = data.passwordCommand[0]
+    if (!path.isAbsolute(executable)) throw failure('password-command-invalid', 'passwordCommand requires an absolute executable path')
+    let resolved
+    try {
+      resolved = fs.realpathSync(executable)
+      fs.accessSync(executable, fs.constants.X_OK)
+      if (!fs.statSync(executable).isFile()) throw Error('Not a regular file')
+    } catch (_) { throw failure('password-command-invalid', 'passwordCommand executable does not exist or is not executable') }
+    const forbidden = ['/tmp', '/var/tmp', process.env.XDG_RUNTIME_DIR].filter(Boolean).map(p => path.resolve(p))
+    if (forbidden.some(p => resolved === p || resolved.startsWith(p + path.sep))) throw failure('password-command-invalid', 'passwordCommand executable cannot live in a temporary directory')
+    const result = spawnSync(executable, data.passwordCommand.slice(1), { encoding: 'utf8', timeout: 5000, maxBuffer: 8192 })
     if (result.error || result.status !== 0) throw Error('Password command failed')
     password = result.stdout.replace(/\r?\n$/, '')
   }
   if (typeof password !== 'string' || !password || /[\x00-\x1f]/.test(password)) throw Error('Invalid password')
-  return dav.curlConfig(data.username, password)
+  return { origin, config: dav.curlConfig(data.username, password) }
 }
 function request(url, method, body, config) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hey-clock-dav-'))
@@ -101,7 +138,14 @@ function run(options, dependencies) {
   const calendars = [...new Set(urls.map(validUrl))]
   const from = options.from, to = options.to
   const body = dav.reportBody(from, to)
-  const config = dependencies && dependencies.config !== undefined ? dependencies.config : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-hey-clock/caldav.json'))
+  let credentials
+  try {
+    credentials = dependencies && dependencies.credentials !== undefined ? { origin: pinnedOrigin(dependencies.credentials.origin), config: dependencies.credentials.config } : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-hey-clock/caldav.json'))
+  } catch (e) {
+    if (e.code) return { ok: false, code: e.code, error: e.message, events: [], errors: [] }
+    throw e
+  }
+  const { origin, config } = credentials
   const categories = Array.isArray(options.caldavCircledCategories) ? options.caldavCircledCategories.filter(x => typeof x === 'string' && x.length < 100).slice(0, 32) : []
   const circled = Array.isArray(options.caldavCircledCalendars) ? options.caldavCircledCalendars.map(validUrl) : []
   const key = JSON.stringify([from, to, calendars, categories, circled])
@@ -110,6 +154,10 @@ function run(options, dependencies) {
   const snapshots = cache.key === key ? cache.snapshots || {} : {}
   const all = [], tags = {}, errors = []
   for (const url of calendars) {
+    if (originKey(url) !== origin) {
+      errors.push({ url, reason: 'origin mismatch' })
+      continue
+    }
     try {
     const listing = fetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config)
     const metadata = listing.find(e => safeHref(url, e.href) === url)
@@ -130,23 +178,27 @@ function run(options, dependencies) {
     snapshots[url] = events
     all.push(...events)
     } catch (e) {
-      errors.push({ url, reason: /^(?:http [45]\d\d|timeout|bad xml|response too large)$/.test(e.message) ? e.message : 'calendar failure' })
+      errors.push({ url, reason: /^(?:http [45]\d\d|timeout|bad xml|response too large|transport failure)$/.test(e.message) ? e.message : 'calendar failure' })
       if (Array.isArray(snapshots[url])) all.push(...snapshots[url])
       if (previous[url]) tags[url] = previous[url]
     }
   }
   try { writeCache({ key, tags, snapshots }, dependencies && dependencies.cacheFile) } catch (_) { /* cache is optional */ }
-  return { events: all, errors }
+  const reasonCodes = { 'origin mismatch': 'origin-mismatch', 'timeout': 'timeout', 'bad xml': 'bad-xml', 'response too large': 'response-too-large', 'transport failure': 'transport-failure' }
+  const code = errors.length ? (reasonCodes[errors[0].reason] || (/^http [45]\d\d$/.test(errors[0].reason) ? 'http-error' : 'calendar-failure')) : ''
+  return { ok: true, events: all, errors, code }
 }
 if (require.main === module) {
   try {
     const opts = JSON.parse(process.argv[2] || '{}')
     if (Buffer.byteLength(process.argv[2] || '') > MAX) throw Error('Oversized options')
-    process.stdout.write(JSON.stringify({ ok: true, ...run(opts) }))
+    const result = run(opts)
+    process.stdout.write(JSON.stringify(result))
+    if (!result.ok) process.exitCode = 1
   } catch (e) {
     // Never echo errors from curl, credential commands, or user-supplied values.
-    process.stdout.write(JSON.stringify({ ok: false, error: /Credentials file|Configure|Invalid CalDAV URL/.test(e.message) ? e.message : 'CalDAV sync failed' }))
+    process.stdout.write(JSON.stringify({ ok: false, code: e.code || 'configuration-failure', error: /Credentials file|Configure|Invalid CalDAV URL/.test(e.message) ? e.message : 'CalDAV sync failed', errors: [] }))
     process.exitCode = 1
   }
 }
-module.exports = { run, validUrl, safeHref, readCredentials, request, readCache, writeCache, intlOffset }
+module.exports = { run, validUrl, safeHref, readCredentials, pinnedOrigin, request, readCache, writeCache, intlOffset }
