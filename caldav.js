@@ -33,7 +33,7 @@ function reportBody(from, to) {
   if (Date.parse(to) <= Date.parse(from) || Date.parse(to) - Date.parse(from) > 62 * 86400000) throw Error('Invalid report window')
   return '<?xml version="1.0" encoding="utf-8"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="' + stamp(from) + '" end="' + stamp(to) + '"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>'
 }
-// Written by the eventual transport to a freshly created 0600 file, never argv.
+// Passed via stdin, or an exclusive 0600 file on legacy curl; never argv.
 function curlConfig(username, password) {
   function quoted(v) {
     if (typeof v !== 'string' || !v || /[\r\n\x00-\x1f]/.test(v)) throw Error('Invalid credential')
@@ -45,7 +45,7 @@ function curlArgs(url, configPath, bodyPath, method, outputPath) {
   var u = new URL(url)
   if (u.protocol !== 'https:' || u.username || u.password || u.hash) throw Error('CalDAV URL must be HTTPS without embedded credentials')
   if (!/^\/[\w%./~-]+$/.test(u.pathname)) throw Error('Unsafe CalDAV path')
-  if (![configPath, bodyPath, outputPath].filter(Boolean).every(p => /^\/[\w%./~-]+$/.test(p))) throw Error('Unsafe temporary path')
+  if (![configPath === '-' ? null : configPath, bodyPath, outputPath].filter(Boolean).every(p => /^\/[\w%./~-]+$/.test(p))) throw Error('Unsafe temporary path')
   if (method !== 'REPORT' && method !== 'PROPFIND') throw Error('Invalid DAV method')
   var args = ['--fail', '--silent', '--show-error', '--max-time', '15', '--config', configPath, '-X', method, '-H', 'Depth: 1', '-H', 'Content-Type: application/xml; charset=utf-8']
   if (bodyPath) args.push('--data-binary', '@' + bodyPath)

@@ -5,6 +5,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const net = require('node:net')
+const { performance } = require('node:perf_hooks')
 const { spawnSync } = require('node:child_process')
 const dav = require('./caldav.js')
 const ical = require('./ical.js')
@@ -59,6 +60,7 @@ function originKey(url) {
 }
 function pinnedOrigin(value) {
   if (value === undefined) throw failure('credential-origin-missing', 'Add "origin":"https://cloud.example.com" to ~/.config/omarchy/omarchy-hey-clock/caldav.json')
+  if (typeof value === 'string' && value.endsWith('/') && !value.endsWith('//')) value = value.slice(0, -1)
   if (typeof value !== 'string' || !/^https:\/\/[^/?#]+$/i.test(value)) throw failure('credential-origin-invalid', 'Invalid credential origin: use an HTTPS host with no path, query, fragment or userinfo')
   let u
   try { u = new URL(value) } catch (_) { throw failure('credential-origin-invalid', 'Invalid credential origin') }
@@ -103,16 +105,49 @@ function readCredentials(file) {
   if (typeof password !== 'string' || !password || /[\x00-\x1f]/.test(password)) throw Error('Invalid password')
   return { origin, config: dav.curlConfig(data.username, password) }
 }
+const tempPrefix = 'hey-clock-dav-'
+const tempName = /^hey-clock-dav-[A-Za-z0-9]{6}$/
+const tempRoots = () => [...new Set([process.env.XDG_RUNTIME_DIR, os.tmpdir()].filter(Boolean))]
+function scavenge() {
+  for (const root of tempRoots()) {
+    let names
+    try { names = fs.readdirSync(root) } catch (_) { continue }
+    for (const name of names) {
+      if (!tempName.test(name)) continue
+      const dir = path.join(root, name)
+      try {
+        const st = fs.lstatSync(dir)
+        if (!st.isDirectory() || st.uid !== process.getuid() || Date.now() - st.mtimeMs <= 600000) continue
+        fs.rmSync(dir, { recursive: true, force: true })
+      } catch (_) { /* best effort cleanup */ }
+    }
+  }
+}
+scavenge()
+let stdinConfigSupported // determined once per process
 function request(url, method, body, config) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hey-clock-dav-'))
-  let configPath = path.join(dir, 'auth'), bodyPath = path.join(dir, 'body'), outputPath = path.join(dir, 'response')
+  const dir = fs.mkdtempSync(path.join(tempRoots()[0], tempPrefix))
+  const bodyPath = path.join(dir, 'body'), outputPath = path.join(dir, 'response'), configPath = path.join(dir, 'auth')
   try {
-    fs.writeFileSync(configPath, config, { mode: 0o600, flag: 'wx' })
     fs.writeFileSync(bodyPath, body, { mode: 0o600, flag: 'wx' })
-    const result = spawnSync('curl', dav.curlArgs(url, configPath, bodyPath, method, outputPath), { encoding: 'utf8', timeout: 18000, maxBuffer: 64 })
-    const statusPath = path.join(dir, 'status')
-    fs.writeFileSync(statusPath, result.stdout || '', { mode: 0o600, flag: 'wx' })
-    const status = fs.readFileSync(statusPath, 'utf8').trim()
+    function invoke(configArg) {
+      return spawnSync('curl', dav.curlArgs(url, configArg, bodyPath, method, outputPath), { input: configArg === '-' ? config : undefined, encoding: 'utf8', timeout: 18000, maxBuffer: 64 })
+    }
+    let result
+    if (stdinConfigSupported === false) {
+      fs.writeFileSync(configPath, config, { mode: 0o600, flag: 'wx' })
+      result = invoke(configPath)
+    } else {
+      result = invoke('-')
+      // Only a recognizable stdin/config rejection enables the legacy fallback.
+      if (result.status !== 0 && /(?:option -K|config file -|configuration file -|cannot read.*stdin|failed to open.*stdin)/i.test(result.stderr || '')) {
+        stdinConfigSupported = false
+        process.stderr.write('CalDAV: curl rejected -K -; using private temporary credential file fallback\n')
+        fs.writeFileSync(configPath, config, { mode: 0o600, flag: 'wx' })
+        result = invoke(configPath)
+      } else if (result.status === 0) stdinConfigSupported = true
+    }
+    const status = (result.stdout || '').trim()
     if (result.error?.code === 'ETIMEDOUT' || result.status === 28) throw Error('timeout')
     if (/^[45]\d\d$/.test(status)) throw Error('http ' + status)
     if (result.error || result.status !== 0) throw Error('transport failure')
@@ -120,13 +155,7 @@ function request(url, method, body, config) {
     const parsed = dav.parseMultistatus(fs.readFileSync(outputPath, 'utf8'))
     if (!parsed.ok) throw Error('bad xml')
     return parsed.entries
-  } finally {
-    try { fs.unlinkSync(path.join(dir, 'status')) } catch (_) {}
-    try { fs.unlinkSync(outputPath) } catch (_) {}
-    try { fs.unlinkSync(bodyPath) } catch (_) {}
-    try { fs.unlinkSync(configPath) } catch (_) {}
-    try { fs.rmdirSync(dir) } catch (_) {}
-  }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 function systemZone() {
   try { return process.env.TZ || fs.realpathSync('/etc/localtime').split('/zoneinfo/')[1] || '' } catch (_) { return process.env.TZ || '' }
@@ -153,39 +182,46 @@ function run(options, dependencies) {
   const previous = cache.key === key ? cache.tags || {} : {}
   const snapshots = cache.key === key ? cache.snapshots || {} : {}
   const all = [], tags = {}, errors = []
+  let deadline = performance.now() + 2500
+  function timedFetch(...args) {
+    const start = performance.now()
+    try { return fetch(...args) } finally { deadline += performance.now() - start }
+  }
   for (const url of calendars) {
     if (originKey(url) !== origin) {
       errors.push({ url, reason: 'origin mismatch' })
       continue
     }
     try {
-    const listing = fetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config)
+    if (performance.now() >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
+    const listing = timedFetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config)
     const metadata = listing.find(e => safeHref(url, e.href) === url)
     if (!metadata || !metadata.supportsEvents) continue
     const tag = metadata.ctag || ''
     tags[url] = tag
     if (tag && previous[url] === tag && Array.isArray(snapshots[url])) { all.push(...snapshots[url]); continue }
-    const entries = fetch(url, 'REPORT', body, config)
+    const entries = timedFetch(url, 'REPORT', body, config)
     const events = []
     for (const entry of entries) {
+      if (performance.now() >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
       safeHref(url, entry.href)
       if (!entry.calendarData) continue
-      const parsed = ical.parse(entry.calendarData, { from, to, systemZone: systemZone(), resolveZoneOffset: intlOffset, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled })
-      if (!parsed.ok) throw Error('Invalid calendar event data: ' + parsed.error)
+      const parsed = ical.parse(entry.calendarData, { from, to, systemZone: systemZone(), resolveZoneOffset: intlOffset, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled, deadline })
+      if (!parsed.ok) throw failure(['parse-budget-exceeded', 'timezone-cap-exceeded'].includes(parsed.error) ? parsed.error : 'calendar-failure', 'Invalid calendar event data')
       events.push(...parsed.events)
       if (events.length > 500) throw Error('Event cap exceeded')
     }
     snapshots[url] = events
     all.push(...events)
     } catch (e) {
-      errors.push({ url, reason: /^(?:http [45]\d\d|timeout|bad xml|response too large|transport failure)$/.test(e.message) ? e.message : 'calendar failure' })
+      errors.push({ url, reason: ['parse-budget-exceeded', 'timezone-cap-exceeded'].includes(e.code) ? e.code : /^(?:http [45]\d\d|timeout|bad xml|response too large|transport failure)$/.test(e.message) ? e.message : 'calendar failure' })
       if (Array.isArray(snapshots[url])) all.push(...snapshots[url])
       if (previous[url]) tags[url] = previous[url]
     }
   }
   try { writeCache({ key, tags, snapshots }, dependencies && dependencies.cacheFile) } catch (_) { /* cache is optional */ }
-  const reasonCodes = { 'origin mismatch': 'origin-mismatch', 'timeout': 'timeout', 'bad xml': 'bad-xml', 'response too large': 'response-too-large', 'transport failure': 'transport-failure' }
-  const code = errors.length ? (reasonCodes[errors[0].reason] || (/^http [45]\d\d$/.test(errors[0].reason) ? 'http-error' : 'calendar-failure')) : ''
+  const reasonCodes = { 'origin mismatch': 'origin-mismatch', 'timeout': 'timeout', 'bad xml': 'bad-xml', 'response too large': 'response-too-large', 'transport failure': 'transport-failure', 'parse-budget-exceeded': 'parse-budget-exceeded', 'timezone-cap-exceeded': 'timezone-cap-exceeded' }
+  const code = errors.some(e => e.reason === 'origin mismatch') ? 'origin-mismatch' : errors.length ? (reasonCodes[errors[0].reason] || (/^http [45]\d\d$/.test(errors[0].reason) ? 'http-error' : 'calendar-failure')) : ''
   return { ok: true, events: all, errors, code }
 }
 if (require.main === module) {
@@ -201,4 +237,4 @@ if (require.main === module) {
     process.exitCode = 1
   }
 }
-module.exports = { run, validUrl, safeHref, readCredentials, pinnedOrigin, request, readCache, writeCache, intlOffset }
+module.exports = { run, validUrl, safeHref, readCredentials, pinnedOrigin, request, readCache, writeCache, intlOffset, scavenge }

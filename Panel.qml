@@ -79,6 +79,7 @@ Panel {
     if (service.caldavError === "credential-origin-missing") return strings.t("caldav.originMissing")
     if (service.caldavError === "credential-origin-invalid") return strings.t("caldav.originInvalid")
     if (service.caldavError === "credential-origin-not-allowed") return strings.t("caldav.originNotAllowed")
+    if (service.caldavError === "origin-mismatch") return strings.t("caldav.originMismatch")
     if (service.caldavError === "password-command-invalid") return strings.t("caldav.passwordCommandInvalid")
     if (service.caldavError) return strings.t("caldav.error")
     if (!service.caldavReady && !service.caldavLoading) return strings.t("caldav.setup")

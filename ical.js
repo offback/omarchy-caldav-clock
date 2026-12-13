@@ -3,6 +3,8 @@ var MAX_BYTES = 2 * 1024 * 1024
 var MAX_EVENTS = 500
 var MAX_SPAN_DAYS = 62
 var MAX_STEPS = 200000
+var clock = function () { return require('node:perf_hooks').performance.now() }
+function budget(opts) { if (opts.now() >= opts.deadline) throw Error('parse-budget-exceeded') }
 function fail(message) { return { ok: false, error: message, events: [] } }
 function text(v) { return String(v || '').replace(/\\[nN]/g, '\n').replace(/\\([,;\\])/g, '$1') }
 function lines(raw) { return raw.replace(/\r\n|\r/g, '\n').replace(/\n[ \t]/g, '').split('\n') }
@@ -27,41 +29,50 @@ function zoneOffset(value) {
   return (m[1] === '-' ? -1 : 1) * (+m[2] * 3600000 + +m[3] * 60000 + +(m[4] || 0) * 1000)
 }
 function timezoneOffsets(raw) {
-  var zones = {}, current = null, obs = null
+  var zones = Object.create(null), current = null, obs = null, count = 0
   lines(raw).forEach(function (line) {
     if (line === 'BEGIN:VTIMEZONE') { current = { parts: [] }; return }
-    if (line === 'END:VTIMEZONE') { if (current && current.id) zones[current.id] = current.parts; current = null; return }
+    if (line === 'END:VTIMEZONE') { if (current && current.id) { if (!Object.hasOwn(zones, current.id) && ++count > 32) throw Error('timezone-cap-exceeded'); zones[current.id] = current.parts } current = null; return }
     if (!current) return
     if (line === 'BEGIN:STANDARD' || line === 'BEGIN:DAYLIGHT') { obs = []; return }
-    if (line === 'END:STANDARD' || line === 'END:DAYLIGHT') { if (obs) current.parts.push(props(obs)); obs = null; return }
+    if (line === 'END:STANDARD' || line === 'END:DAYLIGHT') { if (obs) { if (current.parts.length >= 64) throw Error('timezone-cap-exceeded'); current.parts.push(props(obs)) } obs = null; return }
     if (obs) obs.push(line)
     else if (line.slice(0, 5) === 'TZID:') current.id = line.slice(5)
   })
   return zones
 }
+function buildTransitions(parts, opts) {
+  var transitions = []
+  parts.forEach(function (part) {
+    budget(opts)
+    var start = first(part, 'DTSTART'), to = first(part, 'TZOFFSETTO'), from = first(part, 'TZOFFSETFROM')
+    if (!start || !to || !from) return
+    var after = zoneOffset(to.value), before = zoneOffset(from.value), rule = first(part, 'RRULE')
+    if (!rule) { transitions.push({ at: civilMs(start.value), before: before, after: after }); return }
+    var parsed = parseRule(rule.value)
+    if (parsed.FREQ !== 'YEARLY') throw Error('Unsupported timezone recurrence')
+    var base = civilMs(start.value), hour = base % 86400000
+    for (var y = opts.zoneStartYear - 2; y <= opts.zoneEndYear + 1; y++) {
+      for (var day = Date.UTC(y, 0, 1), n = 0; day < Date.UTC(y + 1, 0, 1); day += 86400000, n++) {
+        if ((n & 31) === 0) budget(opts)
+        var candidate = day + hour
+        if (candidate >= base && matches(candidate, base, parsed)) transitions.push({ at: candidate, before: before, after: after })
+      }
+    }
+  })
+  transitions.sort(function (a, b) { return a.at - b.at })
+  return transitions
+}
 function offsetFor(zone, civil, opts) {
+  budget(opts)
   var parts = opts.timezones && opts.timezones[zone]
   if (parts && parts.length) {
-    var target = civilMs(civil.length > 8 ? civil : civil + 'T120000'), transitions = []
-    parts.forEach(function (part) {
-      var start = first(part, 'DTSTART'), to = first(part, 'TZOFFSETTO'), from = first(part, 'TZOFFSETFROM')
-      if (!start || !to || !from) return
-      var after = zoneOffset(to.value), before = zoneOffset(from.value), rule = first(part, 'RRULE')
-      if (rule) {
-        var parsed = parseRule(rule.value)
-        if (parsed.FREQ !== 'YEARLY') throw Error('Unsupported timezone recurrence')
-        for (var y = +civil.slice(0, 4) - 2; y <= +civil.slice(0, 4) + 1; y++) {
-          for (var day = Date.UTC(y, 0, 1); day < Date.UTC(y + 1, 0, 1); day += 86400000) {
-            var candidate = day + (civilMs(start.value) % 86400000)
-            if (matches(candidate, civilMs(start.value), parsed) && candidate >= civilMs(start.value)) transitions.push({ at: candidate, before: before, after: after })
-          }
-        }
-      } else transitions.push({ at: civilMs(start.value), before: before, after: after })
-    })
-    transitions.sort(function (a, b) { return a.at - b.at })
-    var chosen = null
-    for (var i = 0; i < transitions.length; i++) if (transitions[i].at <= target) chosen = transitions[i]
-    if (chosen) return chosen.after
+    var transitions = opts.transitions[zone]
+    if (!transitions) transitions = opts.transitions[zone] = buildTransitions(parts, opts)
+    var target = civilMs(civil.length > 8 ? civil : civil + 'T120000')
+    var lo = 0, hi = transitions.length
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (transitions[mid].at <= target) lo = mid + 1; else hi = mid }
+    if (lo) return transitions[lo - 1].after
     if (transitions.length) return transitions[0].before
   }
   if (typeof opts.resolveZoneOffset === 'function') {
@@ -144,6 +155,7 @@ function occurrences(start, rule, from, to, opts) {
   var day0 = Date.UTC(new Date(base).getUTCFullYear(), new Date(base).getUTCMonth(), new Date(base).getUTCDate()), seen = 0
   var wkst = weekdays.indexOf(rule.WKST || 'MO')
   for (var step = 0; step < MAX_STEPS; step++) {
+    if ((step & 31) === 0) budget(opts)
     var candidate = day0 + step * 86400000 + (base - day0)
     var civil = civilOf(candidate), instance = date({ value: civil.slice(0, 8) + (start.allDay ? '' : civil.slice(8) + (start.utc ? 'Z' : '')), params: { TZID: start.zone } }, opts)
     if (until && (rule.UNTIL.endsWith('Z') ? instance.ms > until.ms : civil > until.civil) || instance.ms >= to + MAX_SPAN_DAYS * 86400000) return out
@@ -174,7 +186,11 @@ function parse(raw, opts) {
   opts = opts || {}
   if (typeof raw !== 'string' || raw.length > MAX_BYTES) return fail('Invalid or oversized calendar')
   try {
-    opts = Object.assign({}, opts, { timezones: timezoneOffsets(raw) })
+    var now = opts.now || clock, started = now()
+    opts = Object.assign({}, opts, { now: now, deadline: Math.min(opts.deadline === undefined ? Infinity : opts.deadline, started + 1200), transitions: Object.create(null) })
+    budget(opts)
+    opts.timezones = timezoneOffsets(raw)
+    budget(opts)
     var blocks = [], block = null, insideZone = false
     lines(raw).forEach(function (line) {
       if (line === 'BEGIN:VTIMEZONE') { insideZone = true; return }
@@ -187,9 +203,12 @@ function parse(raw, opts) {
     if (block || !/^BEGIN:VCALENDAR(?:\r?\n)/.test(raw) || !/END:VCALENDAR\s*$/.test(raw)) throw Error('Malformed calendar')
     if (blocks.length > MAX_EVENTS) throw Error('Event cap exceeded')
     var from = Date.parse(opts.from || '1970-01-01T00:00:00Z'), to = Date.parse(opts.to || '1970-02-01T00:00:00Z')
+    opts.zoneStartYear = new Date(from - MAX_SPAN_DAYS * 86400000).getUTCFullYear()
+    opts.zoneEndYear = new Date(to + MAX_SPAN_DAYS * 86400000).getUTCFullYear()
     if (!isFinite(from) || !isFinite(to) || to <= from || to - from > MAX_SPAN_DAYS * 86400000) throw Error('Invalid window')
     var overrides = {}, masters = []
     blocks.forEach(function (p) {
+      budget(opts)
       if (!first(p, 'UID') || !first(p, 'DTSTART')) throw Error('Missing UID or DTSTART')
       var rid = first(p, 'RECURRENCE-ID')
       if (rid) overrides[first(p, 'UID').value + '|' + date(rid, opts).civil] = p
@@ -214,6 +233,7 @@ function parse(raw, opts) {
       if (events.length > MAX_EVENTS) throw Error('Occurrence cap exceeded')
     }
     masters.forEach(function (p) {
+      budget(opts)
       var st = date(first(p, 'DTSTART'), opts), rule = first(p, 'RRULE'), uid = first(p, 'UID').value
       var starts = rule ? occurrences(st, parseRule(rule.value), from - MAX_SPAN_DAYS * 86400000, to, opts) : [st]
       ;(p.RDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { if (starts.length >= MAX_EVENTS) throw Error('Occurrence cap exceeded'); starts.push(date({ value: v, params: r.params }, opts)) }) })
@@ -221,6 +241,7 @@ function parse(raw, opts) {
       ;(p.EXDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { excluded[date({ value: v, params: r.params }, opts).civil] = true }) })
       var seen = {}
       starts.forEach(function (s) {
+        budget(opts)
         if (seen[s.civil]) return; seen[s.civil] = true
         var id = uid + '|' + s.civil, override = overrides[id]
         if (override) { consumed[id] = true; emit(override, s) }

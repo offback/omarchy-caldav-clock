@@ -13,6 +13,7 @@ test('foreign URL is never fetched', () => {
   const result = transport.run({ ...opts, caldavCalendarUrls: [url, foreign] }, { credentials: { origin: 'https://example.org', config: 'secret' }, request(target) { calls.push(target); return [] } })
   assert.deepEqual(calls, [url])
   assert.deepEqual(result.errors, [{ url: foreign, reason: 'origin mismatch' }])
+  assert.equal(result.code, 'origin-mismatch')
 })
 
 test('missing and malformed pinned origins fail without requests', () => {
@@ -42,13 +43,14 @@ test('private and non-DNS origins are refused without requests; public host allo
   }
   assert.equal(transport.pinnedOrigin('https://example.org'), 'https://example.org:443')
   assert.equal(transport.pinnedOrigin('https://[2606:4700::1111]'), 'https://[2606:4700::1111]:443')
+  assert.equal(transport.pinnedOrigin('https://example.org/'), 'https://example.org:443')
 })
 
 test('credential file enforces origin on read', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-origin-file-'))
   const file = path.join(dir, 'auth.json')
   try {
-    for (const [origin, code] of [[undefined, 'credential-origin-missing'], ['http://example.org', 'credential-origin-invalid'], ['https://user@example.org', 'credential-origin-invalid'], ['https://example.org/path', 'credential-origin-invalid'], ['https://localhost', 'credential-origin-not-allowed']]) {
+    for (const [origin, code] of [[undefined, 'credential-origin-missing'], ['http://example.org', 'credential-origin-invalid'], ['https://user@example.org', 'credential-origin-invalid'], ['https://example.org/path', 'credential-origin-invalid'], ['https://localhost', 'credential-origin-not-allowed'], ['https://192.168.100.98/', 'credential-origin-not-allowed'], ['https://10.0.0.5:8443/', 'credential-origin-not-allowed']]) {
       fs.writeFileSync(file, JSON.stringify({ origin, username: 'user', password: 'secret' }), { mode: 0o600 })
       assert.throws(() => transport.readCredentials(file), e => e.code === code)
     }

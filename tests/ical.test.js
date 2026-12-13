@@ -1,11 +1,38 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
+const { performance } = require('node:perf_hooks')
 const ical = require('../ical.js')
 const hey = require('../HeyModel.js')
 const window = { from: '2026-01-01T00:00:00Z', to: '2026-03-01T00:00:00Z' }
 function calendar(events) { return 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n' + events.join('\r\n') + '\r\nEND:VCALENDAR' }
 function event(uid, body) { return 'BEGIN:VEVENT\r\nUID:' + uid + '\r\n' + body + '\r\nEND:VEVENT' }
 function parse(events, opts = {}) { return ical.parse(calendar(events), { ...window, ...opts }) }
+test('large VTIMEZONE rejects by cap quickly, without partial events', () => {
+  const zone = n => 'BEGIN:VTIMEZONE\nTZID:Test/Zone\n' + Array.from({ length: n }, () => 'BEGIN:STANDARD\nDTSTART:20200101T000000\nTZOFFSETFROM:+0000\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY\nEND:STANDARD').join('\n') + '\nEND:VTIMEZONE'
+  const event = 'BEGIN:VEVENT\nUID:zone\nDTSTART;TZID=Test/Zone:20260101T090000\nEND:VEVENT'
+  for (const n of [200, 5000]) {
+    const start = performance.now()
+    const result = ical.parse(calendar([zone(n), event]), window)
+    const elapsed = performance.now() - start
+    assert.equal(result.ok, false)
+    assert.equal(result.error, 'timezone-cap-exceeded')
+    assert.deepEqual(result.events, [])
+    assert.ok(elapsed < 300, `${n} observances took ${elapsed.toFixed(1)}ms`)
+    console.log(`VTIMEZONE ${n}: ${elapsed.toFixed(1)}ms, timezone-cap-exceeded`)
+  }
+})
+test('32 TZIDs accepted, 33 rejected; expired deadline fails without partial events', () => {
+  const zones = Array.from({ length: 33 }, (_, i) => `BEGIN:VTIMEZONE\nTZID:Test/${i}\nBEGIN:STANDARD\nDTSTART:20200101T000000\nTZOFFSETFROM:+0000\nTZOFFSETTO:+0100\nEND:STANDARD\nEND:VTIMEZONE`)
+  const event = 'BEGIN:VEVENT\nUID:one\nDTSTART;TZID=Test/0:20260101T090000\nEND:VEVENT'
+  assert.equal(ical.parse(calendar([...zones.slice(0, 32), event]), window).ok, true)
+  assert.equal(ical.parse(calendar([...zones, event]), window).error, 'timezone-cap-exceeded')
+  const many = Array.from({ length: 400 }, (_, i) => `BEGIN:VEVENT\nUID:${i}\nDTSTART;TZID=Test/${i % 32}:20260101T090000\nEND:VEVENT`)
+  let tick = 0
+  const result = ical.parse(calendar([...zones.slice(0, 32), ...many]), { ...window, now: () => ++tick * 10, deadline: 400 })
+  assert.ok(tick > 2, 'deadline reached during parsing, not before it')
+  assert.equal(result.error, 'parse-budget-exceeded')
+  assert.deepEqual(result.events, [])
+})
 test('weekly COUNT limits occurrences', () => { const r = parse([event('a', 'DTSTART:20260106T100000Z\r\nDTEND:20260106T110000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Meeting')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-06', '2026-01-13', '2026-01-20']) })
 test('monthly ordinal second Tuesday', () => { const r = parse([event('a', 'DTSTART:20260113T100000Z\r\nRRULE:FREQ=MONTHLY;COUNT=2;BYDAY=2TU')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-13', '2026-02-10']) })
 test('EXDATE and RECURRENCE-ID override retain identity', () => { const r = parse([event('a', 'DTSTART:20260106T100000Z\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20260113T100000Z'), event('a', 'RECURRENCE-ID:20260120T100000Z\r\nDTSTART:20260121T120000Z\r\nSUMMARY:Moved')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-06', '2026-01-21', '2026-01-27']); assert.match(r.events[1].key, /20260120|1768903200000/) })

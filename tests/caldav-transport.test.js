@@ -63,16 +63,31 @@ test('bad event in one calendar preserves the good calendar', () => {
   assert.deepEqual(result.events.map(e => e.id), ['good'])
   assert.deepEqual(result.errors, [{ url: bad, reason: 'calendar failure' }])
 })
+test('worker reports timezone cap code without partially parsed calendar', () => {
+  const zone = 'BEGIN:VTIMEZONE\nTZID:X\n' + 'BEGIN:STANDARD\nDTSTART:20200101T000000\nTZOFFSETFROM:+0000\nTZOFFSETTO:+0100\nEND:STANDARD\n'.repeat(65) + 'END:VTIMEZONE'
+  const raw = `BEGIN:VCALENDAR\n${zone}\nBEGIN:VEVENT\nUID:one\nDTSTART;TZID=X:20261213T090000\nEND:VEVENT\nEND:VCALENDAR`
+  const result = transport.run({ ...opts, resetCache: true }, { credentials: { origin: 'https://example.org', config: 'x' }, request(target, method) {
+    return method === 'PROPFIND' ? [{ href: new URL(target).pathname, supportsEvents: true }] : [{ href: new URL(target).pathname + 'one.ics', calendarData: raw }]
+  } })
+  assert.equal(result.code, 'timezone-cap-exceeded')
+  assert.deepEqual(result.events, [])
+})
 test('curl transport uses private temp files and cleans them after exit', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-curl-test-'))
   const curl = path.join(dir, 'curl')
   const oldPath = process.env.PATH
   try {
-    fs.writeFileSync(curl, '#!/usr/bin/env node\nconst fs=require("fs");const a=process.argv;const c=a[a.indexOf("--config")+1];const b=a[a.indexOf("--data-binary")+1].slice(1);if((fs.statSync(c).mode & 0o777)!==0o600||(fs.statSync(b).mode & 0o777)!==0o600) process.exit(7);fs.writeFileSync(a[a.indexOf("--output")+1],"<d:multistatus xmlns:d=\\"DAV:\\"></d:multistatus>");process.stdout.write("207");', { mode: 0o700 })
+    fs.writeFileSync(curl, `#!/usr/bin/env node
+const fs=require('fs'),a=process.argv,c=a[a.indexOf('--config')+1],b=a[a.indexOf('--data-binary')+1].slice(1),out=a[a.indexOf('--output')+1],d=require('path').dirname(b);
+if(c!=='-' || a.some(x=>x.includes('secret')) || fs.readdirSync(d).some(f=>fs.readFileSync(d+'/'+f,'utf8').includes('secret')) || (fs.statSync(b).mode & 0o777)!==0o600 || (fs.statSync(d).mode & 0o777)!==0o700) process.exit(7);
+if(!fs.readFileSync(0,'utf8').includes('user:secret')) process.exit(8);
+fs.writeFileSync(process.env.DAV_PROBE,b);fs.writeFileSync(out,'<d:multistatus xmlns:d="DAV:"></d:multistatus>');process.stdout.write('207');`, { mode: 0o700 })
     process.env.PATH = dir + ':' + oldPath
+    process.env.DAV_PROBE = path.join(dir, 'probe')
     assert.deepEqual(transport.request(url, 'REPORT', '<body/>', 'user = "user:secret"'), [])
-    assert.deepEqual(fs.readdirSync(dir), ['curl'])
-  } finally { process.env.PATH = oldPath; fs.unlinkSync(curl); fs.rmdirSync(dir) }
+    assert.equal(fs.existsSync(fs.readFileSync(process.env.DAV_PROBE, 'utf8')), false)
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['curl', 'probe'])
+  } finally { delete process.env.DAV_PROBE; process.env.PATH = oldPath; fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('curl failures report HTTP status, timeout and bad XML without leaking body', () => {
@@ -94,6 +109,44 @@ process.stdout.write('207');
       assert.deepEqual(fs.readdirSync(dir), ['curl'])
     }
   } finally { delete process.env.DAV_TEST_CASE; process.env.PATH = oldPath; fs.rmSync(dir, { recursive: true, force: true }) }
+})
+test('startup scavenger only removes aged matching directories', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-scavenge-test-'))
+  const oldRuntime = process.env.XDG_RUNTIME_DIR
+  try {
+    process.env.XDG_RUNTIME_DIR = root
+    const aged = path.join(root, 'hey-clock-dav-ABC123'), fresh = path.join(root, 'hey-clock-dav-DEF456'), unrelated = path.join(root, 'hey-clock-dav-unrelated')
+    for (const d of [aged, fresh, unrelated]) fs.mkdirSync(d)
+    const past = new Date(Date.now() - 700000)
+    for (const d of [aged, unrelated]) fs.utimesSync(d, past, past)
+    transport.scavenge()
+    assert.equal(fs.existsSync(aged), false)
+    assert.equal(fs.existsSync(fresh), true)
+    assert.equal(fs.existsSync(unrelated), true)
+  } finally { if (oldRuntime === undefined) delete process.env.XDG_RUNTIME_DIR; else process.env.XDG_RUNTIME_DIR = oldRuntime; fs.rmSync(root, { recursive: true, force: true }) }
+})
+test('runtime directory holds body and legacy curl fallback is explicit and reused', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-legacy-test-'))
+  const curl = path.join(root, 'curl'), log = path.join(root, 'calls')
+  const source = `#!/usr/bin/env node
+const fs=require('fs'),a=process.argv,c=a[a.indexOf('--config')+1],b=a[a.indexOf('--data-binary')+1].slice(1);
+fs.appendFileSync(process.env.DAV_CALLS,JSON.stringify({c,argv:a,stdin:c==='-'?fs.readFileSync(0,'utf8'):'',body:fs.existsSync(b),mode:fs.statSync(b).mode & 0o777,auth:c==='-'?false:fs.readFileSync(c,'utf8').includes('user:secret')})+'\\n');
+if(c==='-') {process.stderr.write('curl: option -K: failed to open config file - from stdin\\n');process.exit(2)}
+fs.writeFileSync(a[a.indexOf('--output')+1],'<multistatus></multistatus>');process.stdout.write('207');`
+  const { spawnSync } = require('node:child_process')
+  try {
+    fs.writeFileSync(curl, source, { mode: 0o700 })
+    const script = `const t=require(${JSON.stringify(path.resolve(__dirname, '../caldav-transport.js'))}); for(let i=0;i<2;i++) t.request(${JSON.stringify(url)},'REPORT','<body/>','user = "user:secret"')`
+    const child = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, PATH: root + ':' + process.env.PATH, XDG_RUNTIME_DIR: root, DAV_CALLS: log } })
+    assert.equal(child.status, 0, child.stderr)
+    assert.match(child.stderr, /fallback/)
+    const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse)
+    assert.deepEqual(calls.map(c => c.c === '-'), [true, false, false])
+    assert.match(calls[0].stdin, /user:secret/)
+    assert.ok(calls.every(c => c.body && c.mode === 0o600 && c.argv.every(a => !a.includes('secret'))))
+    assert.ok(calls.slice(1).every(c => c.auth))
+    assert.deepEqual(fs.readdirSync(root).sort(), ['calls', 'curl'])
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
 test('rejects cross-origin href and embedded credentials', () => {
   assert.throws(() => transport.validUrl('https://user:pass@example.org/dav/'))
