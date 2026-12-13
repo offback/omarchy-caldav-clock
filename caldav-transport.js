@@ -12,12 +12,48 @@ const ical = require('./ical.js')
 const MAX = 2 * 1024 * 1024
 const CACHE_MAX = 4 * 1024 * 1024
 const cachePath = () => path.join(os.homedir(), '.cache/omarchy-hey-clock/caldav-snapshots.json')
-function readCache(file = cachePath()) {
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const exact = (value, fields) => record(value) && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field))
+function dateKey(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const ms = Date.parse(value + 'T00:00:00Z')
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value
+}
+function validEvent(event, from, to) {
+  if (!exact(event, ['key', 'id', 'title', 'circled', 'allDay', 'zoneUnresolved', 'startsAt', 'endsAt', 'startsMs', 'calendarName', 'calendarColor', 'dates'])) return false
+  const bounded = (v, limit) => typeof v === 'string' && v.length <= limit
+  if (!bounded(event.key, 512) || ['__proto__', 'constructor', 'prototype'].includes(event.key) || !bounded(event.id, 512) || !bounded(event.title, 140) || !bounded(event.calendarName, 80) ||
+      !bounded(event.calendarColor, 7) || !/^(?:|#[0-9a-f]{6})$/.test(event.calendarColor) ||
+      typeof event.circled !== 'boolean' || typeof event.allDay !== 'boolean' || typeof event.zoneUnresolved !== 'boolean' ||
+      typeof event.startsMs !== 'number' || !Number.isFinite(event.startsMs) ||
+      typeof event.startsAt !== 'string' || typeof event.endsAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(event.startsAt) ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(event.endsAt)) return false
+  const start = Date.parse(event.startsAt), end = Date.parse(event.endsAt)
+  const exclusiveEnd = event.allDay ? end + 86400000 : end
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= exclusiveEnd || exclusiveEnd <= from || start >= to ||
+      (!event.allDay && event.startsMs !== start) || (event.allDay && event.startsMs !== 0)) return false
+  return Array.isArray(event.dates) && event.dates.length >= 1 && event.dates.length <= 63 && event.dates.every(dateKey)
+}
+function readCache(file = cachePath(), origin, from, to) {
   try {
     const stat = fs.lstatSync(file)
-    if (!stat.isFile() || (stat.mode & 0o077) || stat.size > CACHE_MAX) return {}
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch (_) { return {} }
+    if (!stat.isFile() || (stat.mode & 0o077) || stat.size > CACHE_MAX) return null
+    const cache = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (!exact(cache, ['key', 'tags', 'snapshots']) || typeof cache.key !== 'string' || cache.key.length > 512 ||
+        !record(cache.tags) || !record(cache.snapshots) || !Number.isFinite(from) || !Number.isFinite(to) || to <= from) return null
+    const tags = Object.create(null), snapshots = Object.create(null)
+    for (const [url, tag] of Object.entries(cache.tags)) {
+      if (validUrl(url) !== url || originKey(url) !== origin || typeof tag !== 'string') return null
+      tags[url] = tag
+    }
+    for (const [url, events] of Object.entries(cache.snapshots)) {
+      if (validUrl(url) !== url || originKey(url) !== origin || !Array.isArray(events) || events.length > 500 ||
+          !events.every(event => validEvent(event, from, to))) return null
+      snapshots[url] = events
+    }
+    return { key: cache.key, tags, snapshots }
+  } catch (_) { return null }
 }
 function writeCache(value, file = cachePath()) {
   const data = JSON.stringify(value)
@@ -178,10 +214,10 @@ function run(options, dependencies) {
   const categories = Array.isArray(options.caldavCircledCategories) ? options.caldavCircledCategories.filter(x => typeof x === 'string' && x.length < 100).slice(0, 32) : []
   const circled = Array.isArray(options.caldavCircledCalendars) ? options.caldavCircledCalendars.map(validUrl) : []
   const key = JSON.stringify([from, to, calendars, categories, circled])
-  const cache = options.resetCache ? {} : readCache(dependencies && dependencies.cacheFile)
-  const previous = cache.key === key ? cache.tags || {} : {}
-  const snapshots = cache.key === key ? cache.snapshots || {} : {}
-  const all = [], tags = {}, errors = []
+  const cache = options.resetCache ? null : readCache(dependencies && dependencies.cacheFile, origin, Date.parse(from), Date.parse(to))
+  const previous = cache && cache.key === key ? cache.tags : Object.create(null)
+  const snapshots = cache && cache.key === key ? cache.snapshots : Object.create(null)
+  const all = [], tags = Object.create(null), errors = []
   let deadline = performance.now() + 2500
   function timedFetch(...args) {
     const start = performance.now()

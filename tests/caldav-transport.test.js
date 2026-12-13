@@ -44,12 +44,12 @@ test('cache rejects world-readable or oversized files', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-cache-test-'))
   const file = path.join(dir, 'snap.json')
   try {
-    transport.writeCache({ events: ['ok'] }, file)
-    assert.deepEqual(transport.readCache(file), { events: ['ok'] })
+    transport.writeCache({ key: 'ok', tags: {}, snapshots: {} }, file)
+    assert.equal(transport.readCache(file, 'https://example.org:443', Date.parse(opts.from), Date.parse(opts.to)).key, 'ok')
     fs.chmodSync(file, 0o644)
-    assert.deepEqual(transport.readCache(file), {})
+    assert.equal(transport.readCache(file), null)
     fs.writeFileSync(file, ' '.repeat(4 * 1024 * 1024 + 1))
-    assert.deepEqual(transport.readCache(file), {})
+    assert.equal(transport.readCache(file), null)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 

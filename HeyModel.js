@@ -275,8 +275,8 @@ function parseWeekEvents(raw, opts) {
 // Deduplicates occurrences across overlapping week windows and sorts each day:
 // circled events first, then all-day events, then timed events chronologically.
 function buildDateEventMap(weekEventLists) {
-  var map = {}
-  var seenPerDay = {}
+  var map = Object.create(null)
+  var seenPerDay = Object.create(null)
   if (!Array.isArray(weekEventLists)) return map
 
   for (var w = 0; w < weekEventLists.length; w++) {
@@ -290,7 +290,7 @@ function buildDateEventMap(weekEventLists) {
         if (!isDateKey(dayKey)) continue
         if (!map[dayKey]) {
           map[dayKey] = []
-          seenPerDay[dayKey] = {}
+          seenPerDay[dayKey] = Object.create(null)
         }
         var dedupeKey = ev.key || (ev.id + "|" + ev.startsAt + "|" + ev.title)
         if (seenPerDay[dayKey][dedupeKey]) continue
