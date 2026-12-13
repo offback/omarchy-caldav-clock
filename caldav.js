@@ -7,6 +7,7 @@ function extract(xml, name) {
 }
 function parseMultistatus(xml) {
   if (typeof xml !== 'string' || xml.length > MAX_XML_BYTES || /<!DOCTYPE|<!ENTITY/i.test(xml)) return { ok: false, error: 'Invalid or oversized XML', entries: [] }
+  if (/^\s*(?:<\?xml\s[^<>]*\?>\s*)?<(?:[\w.-]+:)?multistatus\b[^<>]*\/\s*>\s*$/i.test(xml)) return { ok: true, error: '', entries: [] }
   if (!/<(?:\w+:)?multistatus\b/i.test(xml) || !/<\/(?:\w+:)?multistatus\s*>/i.test(xml)) return { ok: false, error: 'Not a DAV multistatus', entries: [] }
   var entries = [], re = /<(?:[\w.-]+:)?response\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?response\s*>/gi, m
   while ((m = re.exec(xml))) {
@@ -23,7 +24,7 @@ function parseMultistatus(xml) {
 function reportBody(from, to) {
   function stamp(s) { var d = new Date(s); if (!isFinite(d.getTime())) throw Error('Invalid report window'); return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z') }
   if (Date.parse(to) <= Date.parse(from) || Date.parse(to) - Date.parse(from) > 62 * 86400000) throw Error('Invalid report window')
-  return '<?xml version="1.0" encoding="utf-8"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="' + stamp(from) + '" end="' + stamp(to) + '"/></c:comp-filter></c:filter></c:calendar-query>'
+  return '<?xml version="1.0" encoding="utf-8"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="' + stamp(from) + '" end="' + stamp(to) + '"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>'
 }
 // Written by the eventual transport to a freshly created 0600 file, never argv.
 function curlConfig(username, password) {
@@ -33,15 +34,15 @@ function curlConfig(username, password) {
   }
   return 'user = ' + quoted(username + ':' + password) + '\n'
 }
-function curlArgs(url, configPath, bodyPath, method) {
+function curlArgs(url, configPath, bodyPath, method, outputPath) {
   var u = new URL(url)
   if (u.protocol !== 'https:' || u.username || u.password || u.hash) throw Error('CalDAV URL must be HTTPS without embedded credentials')
   if (!/^\/[\w%./~-]+$/.test(u.pathname)) throw Error('Unsafe CalDAV path')
-  if (!/^\/[\w%./~-]+$/.test(configPath) || (bodyPath && !/^\/[\w%./~-]+$/.test(bodyPath))) throw Error('Unsafe temporary path')
+  if (![configPath, bodyPath, outputPath].filter(Boolean).every(p => /^\/[\w%./~-]+$/.test(p))) throw Error('Unsafe temporary path')
   if (method !== 'REPORT' && method !== 'PROPFIND') throw Error('Invalid DAV method')
   var args = ['--fail', '--silent', '--show-error', '--max-time', '15', '--config', configPath, '-X', method, '-H', 'Depth: 1', '-H', 'Content-Type: application/xml; charset=utf-8']
   if (bodyPath) args.push('--data-binary', '@' + bodyPath)
-  args.push('--output', '-', url)
+  args.push('--output', outputPath || '-', '--write-out', '%{http_code}', url)
   return args
 }
 if (typeof module !== 'undefined') module.exports = { parseMultistatus: parseMultistatus, reportBody: reportBody, curlArgs: curlArgs, curlConfig: curlConfig }

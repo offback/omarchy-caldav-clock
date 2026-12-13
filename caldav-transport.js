@@ -68,17 +68,24 @@ function readCredentials(file) {
 }
 function request(url, method, body, config) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hey-clock-dav-'))
-  let configPath = path.join(dir, 'auth'), bodyPath = path.join(dir, 'body')
+  let configPath = path.join(dir, 'auth'), bodyPath = path.join(dir, 'body'), outputPath = path.join(dir, 'response')
   try {
     fs.writeFileSync(configPath, config, { mode: 0o600, flag: 'wx' })
     fs.writeFileSync(bodyPath, body, { mode: 0o600, flag: 'wx' })
-    const result = spawnSync('curl', dav.curlArgs(url, configPath, bodyPath, method), { encoding: 'utf8', timeout: 18000, maxBuffer: MAX })
-    if (result.error || result.status !== 0) throw Error('CalDAV request failed')
-    if (Buffer.byteLength(result.stdout) > MAX) throw Error('Oversized DAV response')
-    const parsed = dav.parseMultistatus(result.stdout)
-    if (!parsed.ok) throw Error(parsed.error)
+    const result = spawnSync('curl', dav.curlArgs(url, configPath, bodyPath, method, outputPath), { encoding: 'utf8', timeout: 18000, maxBuffer: 64 })
+    const statusPath = path.join(dir, 'status')
+    fs.writeFileSync(statusPath, result.stdout || '', { mode: 0o600, flag: 'wx' })
+    const status = fs.readFileSync(statusPath, 'utf8').trim()
+    if (result.error?.code === 'ETIMEDOUT' || result.status === 28) throw Error('timeout')
+    if (/^[45]\d\d$/.test(status)) throw Error('http ' + status)
+    if (result.error || result.status !== 0) throw Error('transport failure')
+    if (fs.statSync(outputPath).size > MAX) throw Error('response too large')
+    const parsed = dav.parseMultistatus(fs.readFileSync(outputPath, 'utf8'))
+    if (!parsed.ok) throw Error('bad xml')
     return parsed.entries
   } finally {
+    try { fs.unlinkSync(path.join(dir, 'status')) } catch (_) {}
+    try { fs.unlinkSync(outputPath) } catch (_) {}
     try { fs.unlinkSync(bodyPath) } catch (_) {}
     try { fs.unlinkSync(configPath) } catch (_) {}
     try { fs.rmdirSync(dir) } catch (_) {}
@@ -122,8 +129,8 @@ function run(options, dependencies) {
     }
     snapshots[url] = events
     all.push(...events)
-    } catch (_) {
-      errors.push(url)
+    } catch (e) {
+      errors.push({ url, reason: /^(?:http [45]\d\d|timeout|bad xml|response too large)$/.test(e.message) ? e.message : 'calendar failure' })
       if (Array.isArray(snapshots[url])) all.push(...snapshots[url])
       if (previous[url]) tags[url] = previous[url]
     }

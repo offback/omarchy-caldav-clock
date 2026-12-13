@@ -61,20 +61,40 @@ test('bad event in one calendar preserves the good calendar', () => {
     return [{ href: new URL(target).pathname + 'one.ics', calendarData: target === bad ? 'not an ICS' : 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:good\nDTSTART;VALUE=DATE:20261213\nEND:VEVENT\nEND:VCALENDAR' }]
   } })
   assert.deepEqual(result.events.map(e => e.id), ['good'])
-  assert.deepEqual(result.errors, [bad])
+  assert.deepEqual(result.errors, [{ url: bad, reason: 'calendar failure' }])
 })
 test('curl transport uses private temp files and cleans them after exit', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-curl-test-'))
   const curl = path.join(dir, 'curl')
   const oldPath = process.env.PATH
   try {
-    fs.writeFileSync(curl, '#!/usr/bin/env node\nconst fs=require("fs");const a=process.argv;const c=a[a.indexOf("--config")+1];const b=a[a.indexOf("--data-binary")+1].slice(1);if((fs.statSync(c).mode & 0o777)!==0o600||(fs.statSync(b).mode & 0o777)!==0o600) process.exit(7);process.stdout.write("<d:multistatus xmlns:d=\\"DAV:\\"></d:multistatus>");', { mode: 0o700 })
+    fs.writeFileSync(curl, '#!/usr/bin/env node\nconst fs=require("fs");const a=process.argv;const c=a[a.indexOf("--config")+1];const b=a[a.indexOf("--data-binary")+1].slice(1);if((fs.statSync(c).mode & 0o777)!==0o600||(fs.statSync(b).mode & 0o777)!==0o600) process.exit(7);fs.writeFileSync(a[a.indexOf("--output")+1],"<d:multistatus xmlns:d=\\"DAV:\\"></d:multistatus>");process.stdout.write("207");', { mode: 0o700 })
     process.env.PATH = dir + ':' + oldPath
     assert.deepEqual(transport.request(url, 'REPORT', '<body/>', 'user = "user:secret"'), [])
     assert.deepEqual(fs.readdirSync(dir), ['curl'])
   } finally { process.env.PATH = oldPath; fs.unlinkSync(curl); fs.rmdirSync(dir) }
 })
 
+test('curl failures report HTTP status, timeout and bad XML without leaking body', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-failure-test-'))
+  const curl = path.join(dir, 'curl')
+  const oldPath = process.env.PATH
+  try {
+    fs.writeFileSync(curl, `#!/usr/bin/env node
+const fs=require('fs');const a=process.argv;const out=a[a.indexOf('--output')+1];
+fs.writeFileSync(out,'private response body');
+if(process.env.DAV_TEST_CASE==='http') {process.stdout.write('500');process.exit(22)}
+if(process.env.DAV_TEST_CASE==='timeout') {process.stdout.write('000');process.exit(28)}
+process.stdout.write('207');
+`, { mode: 0o700 })
+    process.env.PATH = dir + ':' + oldPath
+    for (const [scenario, reason] of [['http', 'http 500'], ['timeout', 'timeout'], ['xml', 'bad xml']]) {
+      process.env.DAV_TEST_CASE = scenario
+      assert.throws(() => transport.request(url, 'REPORT', '<body/>', 'user = "user:secret"'), e => e.message === reason)
+      assert.deepEqual(fs.readdirSync(dir), ['curl'])
+    }
+  } finally { delete process.env.DAV_TEST_CASE; process.env.PATH = oldPath; fs.rmSync(dir, { recursive: true, force: true }) }
+})
 test('rejects cross-origin href and embedded credentials', () => {
   assert.throws(() => transport.validUrl('https://user:pass@example.org/dav/'))
   assert.throws(() => transport.safeHref(url, 'https://evil.example/dav/'))
