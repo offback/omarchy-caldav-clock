@@ -20,12 +20,17 @@ function props(block) {
   return out
 }
 function first(p, name) { return p[name] && p[name][0] }
-function zoneOffset(ms, zone) {
-  var f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  var o = {}; f.formatToParts(new Date(ms)).forEach(function (x) { o[x.type] = Number(x.value) })
-  return Date.UTC(o.year, o.month - 1, o.day, o.hour, o.minute, o.second) - ms
+// Offsets are minutes east of UTC, keyed by TZID and optionally civil date.
+// Without an explicit mapping an unknown TZID is retained and flagged, never guessed.
+function offsetFor(zone, civil, opts) {
+  var entry = opts.zoneOffsets && opts.zoneOffsets[zone]
+  if (entry && typeof entry === 'object') entry = entry[civil] === undefined ? entry[civil.slice(0, 4) + '-' + civil.slice(4, 6) + '-' + civil.slice(6, 8)] : entry[civil]
+  return typeof entry === 'number' && isFinite(entry) && Math.abs(entry) <= 1440 ? entry : null
 }
-function date(prop) {
+function civilMs(c) { return Date.UTC(+c.slice(0, 4), +c.slice(4, 6) - 1, +c.slice(6, 8), +(c.slice(9, 11) || 0), +(c.slice(11, 13) || 0), +(c.slice(13, 15) || 0)) }
+function civilOf(ms) { var d = new Date(ms); return String(d.getUTCFullYear()).padStart(4, '0') + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0') + 'T' + String(d.getUTCHours()).padStart(2, '0') + String(d.getUTCMinutes()).padStart(2, '0') + String(d.getUTCSeconds()).padStart(2, '0') }
+function date(prop, opts) {
+  opts = opts || {}
   if (!prop) throw Error('Missing date')
   var v = prop.value, m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(v)
   if (!m) throw Error('Invalid date')
@@ -37,11 +42,16 @@ function date(prop) {
   if (prop.params.VALUE === 'DATE' && m[4]) throw Error('Invalid DATE')
   var zone = prop.params.TZID
   var ms = naive
+  var unknownZone = false
   if (!allDay && !m[7]) {
-    if (zone) { ms = naive - zoneOffset(naive, zone); ms = naive - zoneOffset(ms, zone) }
-    else ms = new Date(y, mo - 1, d, h, mi, s).getTime()
+    if (zone && zone === opts.systemZone || !zone) ms = new Date(y, mo - 1, d, h, mi, s).getTime()
+    else {
+      var offset = offsetFor(zone, v.slice(0, 8), opts)
+      if (offset === null) unknownZone = true
+      else ms = naive - offset * 60000
+    }
   }
-  return { ms: ms, allDay: allDay, civil: v.slice(0, 8), zone: zone || '', raw: v }
+  return { ms: ms, allDay: allDay, civil: v.slice(0, 8) + (m[4] ? 'T' + m[4] + m[5] + m[6] : 'T000000'), zone: zone || '', utc: !!m[7], unknownZone: unknownZone, raw: v }
 }
 function duration(v) {
   var m = /^([+-])?P(?:(\d+)W|(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$/.exec(v)
@@ -81,30 +91,33 @@ function matches(candidate, base, rule) {
   if (!rule.BYDAY && rule.FREQ === 'WEEKLY' && wd !== b.getUTCDay()) return false
   return true
 }
-function occurrences(start, rule, from, to) {
-  var out = [], interval = +(rule.INTERVAL || 1), base = new Date(start.ms), until = rule.UNTIL ? date({ value: rule.UNTIL, params: {} }).ms : Infinity
-  var day0 = Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate()), seen = 0
+function occurrences(start, rule, from, to, opts) {
+  var out = [], interval = +(rule.INTERVAL || 1), base = civilMs(start.civil), until = rule.UNTIL ? date({ value: rule.UNTIL, params: {} }, opts) : null
+  var day0 = Date.UTC(new Date(base).getUTCFullYear(), new Date(base).getUTCMonth(), new Date(base).getUTCDate()), seen = 0
   var wkst = weekdays.indexOf(rule.WKST || 'MO')
   for (var step = 0; step < MAX_STEPS; step++) {
-    var candidate = day0 + step * 86400000 + (start.ms - day0)
-    if (candidate > until || candidate >= to + MAX_SPAN_DAYS * 86400000) return out
-    var c = new Date(candidate), days = Math.floor((Date.UTC(c.getUTCFullYear(), c.getUTCMonth(), c.getUTCDate()) - day0) / 86400000)
-    var monthDiff = (c.getUTCFullYear() - base.getUTCFullYear()) * 12 + c.getUTCMonth() - base.getUTCMonth()
-    var weekStart = Math.floor((days + (base.getUTCDay() - wkst + 7) % 7) / 7)
-    var aligned = rule.FREQ === 'DAILY' ? days % interval === 0 : rule.FREQ === 'WEEKLY' ? weekStart % interval === 0 : rule.FREQ === 'MONTHLY' ? monthDiff % interval === 0 : (c.getUTCFullYear() - base.getUTCFullYear()) % interval === 0
-    if (aligned && matches(candidate, start.ms, rule)) {
+    var candidate = day0 + step * 86400000 + (base - day0)
+    var civil = civilOf(candidate), instance = date({ value: civil.slice(0, 8) + (start.allDay ? '' : civil.slice(8) + (start.utc ? 'Z' : '')), params: { TZID: start.zone } }, opts)
+    if (until && (rule.UNTIL.endsWith('Z') ? instance.ms > until.ms : civil > until.civil) || instance.ms >= to + MAX_SPAN_DAYS * 86400000) return out
+    var c = new Date(candidate), days = step
+    var monthDiff = (c.getUTCFullYear() - new Date(base).getUTCFullYear()) * 12 + c.getUTCMonth() - new Date(base).getUTCMonth()
+    var weekStart = Math.floor((days + (new Date(base).getUTCDay() - wkst + 7) % 7) / 7)
+    var aligned = rule.FREQ === 'DAILY' ? days % interval === 0 : rule.FREQ === 'WEEKLY' ? weekStart % interval === 0 : rule.FREQ === 'MONTHLY' ? monthDiff % interval === 0 : (c.getUTCFullYear() - new Date(base).getUTCFullYear()) % interval === 0
+    if (aligned && matches(candidate, base, rule)) {
       seen++
       if (seen > MAX_EVENTS) throw Error('Occurrence cap exceeded')
-      if (candidate >= from && candidate < to) out.push(candidate)
+      if (instance.ms >= from && instance.ms < to) out.push(instance)
       if (rule.COUNT && seen >= +rule.COUNT) return out
     }
   }
   throw Error('Recurrence scan cap exceeded')
 }
 function civilKey(ms) { var d = new Date(ms); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0') }
-function keys(start, end, allDay) {
-  var out = [], a = allDay ? civilKey(start) : civilKey(Date.UTC(new Date(start).getFullYear(), new Date(start).getMonth(), new Date(start).getDate()))
-  var last = allDay ? civilKey(Math.max(start, end - 1)) : civilKey(Date.UTC(new Date(Math.max(start, end - 1)).getFullYear(), new Date(Math.max(start, end - 1)).getMonth(), new Date(Math.max(start, end - 1)).getDate()))
+function keys(start, end, allDay, zone, opts, civil) {
+  var local = allDay || !!zone && zone !== 'UTC' && zone !== opts.systemZone
+  function key(ms) { var d = new Date(ms); return local ? civilKey(ms + (offsetFor(zone, civil.slice(0, 8), opts) || 0) * 60000) : zone === 'UTC' ? civilKey(ms) : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
+  var out = [], a = allDay ? civil.slice(0, 4) + '-' + civil.slice(4, 6) + '-' + civil.slice(6, 8) : key(start)
+  var last = allDay ? civilKey(Math.max(start, end - 1)) : key(Math.max(start, end - 1))
   for (var k = a, i = 0; k <= last && i < MAX_SPAN_DAYS; i++, k = civilKey(Date.parse(k + 'T00:00:00Z') + 86400000)) out.push(k)
   if (k <= last) throw Error('Event span cap exceeded')
   return out
@@ -130,40 +143,42 @@ function parse(raw, opts) {
     blocks.forEach(function (p) {
       if (!first(p, 'UID') || !first(p, 'DTSTART')) throw Error('Missing UID or DTSTART')
       var rid = first(p, 'RECURRENCE-ID')
-      if (rid) overrides[first(p, 'UID').value + '|' + date(rid).ms] = p
+      if (rid) overrides[first(p, 'UID').value + '|' + date(rid, opts).civil] = p
       else masters.push(p)
     })
     var events = [], consumed = {}
     function emit(p, original, master) {
       if (first(p, 'STATUS') && first(p, 'STATUS').value.toUpperCase() === 'CANCELLED') return
-      var st = date(first(p, 'DTSTART')), endProp = first(p, 'DTEND'), durProp = first(p, 'DURATION')
+      var st = date(first(p, 'DTSTART'), opts), endProp = first(p, 'DTEND'), durProp = first(p, 'DURATION')
       if (endProp && durProp) throw Error('Both DTEND and DURATION')
-      var length = endProp ? date(endProp).ms - st.ms : durProp ? duration(durProp.value) : st.allDay ? 86400000 : 0
+      var length = endProp ? civilMs(date(endProp, opts).civil) - civilMs(st.civil) : durProp ? duration(durProp.value) : st.allDay ? 86400000 : 0
       if (length < 0 || length > MAX_SPAN_DAYS * 86400000) throw Error('Invalid event duration')
-      var start = original === undefined ? st.ms : original, actual = master ? st.ms + (start - date(first(master, 'DTSTART')).ms) : st.ms
-      if (actual + length <= from || actual >= to) return
+      var occurrence = original || st, actual = master ? occurrence.ms : st.ms
+      var endCivil = civilOf(civilMs(master ? occurrence.civil : st.civil) + length)
+      var end = st.allDay ? actual + length : endProp && !master ? date(endProp, opts).ms : master && endProp ? date({ value: endCivil + (st.utc ? 'Z' : ''), params: { TZID: st.zone } }, opts).ms : actual + length
+      if (end <= from || actual >= to) return
       var uid = first(p, 'UID').value, categories = (p.CATEGORIES || []).map(function (x) { return x.value.split(/(?<!\\),/).map(text) }).flat()
       var circles = opts.circledCategories || [], calendars = opts.circledCalendars || []
-      var allDay = st.allDay, startAt = allDay ? civilKey(actual) + 'T00:00:00Z' : new Date(actual).toISOString()
-      var endAt = allDay ? civilKey(Math.max(actual, actual + length - 1)) + 'T00:00:00Z' : new Date(actual + length).toISOString()
-      events.push({ key: 'caldav|' + String(opts.calendarUrl || '') + '|' + uid + '|' + start, id: uid, title: text(first(p, 'SUMMARY') && first(p, 'SUMMARY').value).slice(0, 140), circled: categories.some(function (x) { return circles.indexOf(x) >= 0 }) || calendars.indexOf(opts.calendarUrl) >= 0, allDay: allDay, startsAt: startAt, endsAt: endAt, startsMs: allDay ? 0 : actual, calendarName: String(opts.calendarName || '').slice(0, 80), calendarColor: /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/.test(opts.calendarColor || '') ? opts.calendarColor.toLowerCase() : '', dates: keys(actual, actual + length, allDay) })
+      var allDay = st.allDay, startAt = allDay ? occurrence.civil.slice(0, 4) + '-' + occurrence.civil.slice(4, 6) + '-' + occurrence.civil.slice(6, 8) + 'T00:00:00Z' : new Date(actual).toISOString()
+      var endAt = allDay ? civilKey(Math.max(actual, end - 1)) + 'T00:00:00Z' : new Date(end).toISOString()
+      events.push({ key: 'caldav|' + String(opts.calendarUrl || '') + '|' + uid + '|' + occurrence.civil, id: uid, title: text(first(p, 'SUMMARY') && first(p, 'SUMMARY').value).slice(0, 140), circled: categories.some(function (x) { return circles.indexOf(x) >= 0 }) || calendars.indexOf(opts.calendarUrl) >= 0, allDay: allDay, unknownZone: st.unknownZone || occurrence.unknownZone, startsAt: startAt, endsAt: endAt, startsMs: allDay ? 0 : actual, calendarName: String(opts.calendarName || '').slice(0, 80), calendarColor: /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/.test(opts.calendarColor || '') ? opts.calendarColor.toLowerCase() : '', dates: keys(actual, end, allDay, st.utc ? 'UTC' : st.zone, opts, master ? occurrence.civil : st.civil) })
       if (events.length > MAX_EVENTS) throw Error('Occurrence cap exceeded')
     }
     masters.forEach(function (p) {
-      var st = date(first(p, 'DTSTART')), rule = first(p, 'RRULE'), uid = first(p, 'UID').value
-      var starts = rule ? occurrences(st, parseRule(rule.value), from - MAX_SPAN_DAYS * 86400000, to) : [st.ms]
-      ;(p.RDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { starts.push(date({ value: v, params: r.params }).ms) }) })
+      var st = date(first(p, 'DTSTART'), opts), rule = first(p, 'RRULE'), uid = first(p, 'UID').value
+      var starts = rule ? occurrences(st, parseRule(rule.value), from - MAX_SPAN_DAYS * 86400000, to, opts) : [st]
+      ;(p.RDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { if (starts.length >= MAX_EVENTS) throw Error('Occurrence cap exceeded'); starts.push(date({ value: v, params: r.params }, opts)) }) })
       var excluded = {}
-      ;(p.EXDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { excluded[date({ value: v, params: r.params }).ms] = true }) })
+      ;(p.EXDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { excluded[date({ value: v, params: r.params }, opts).civil] = true }) })
       var seen = {}
       starts.forEach(function (s) {
-        if (seen[s]) return; seen[s] = true
-        var id = uid + '|' + s, override = overrides[id]
+        if (seen[s.civil]) return; seen[s.civil] = true
+        var id = uid + '|' + s.civil, override = overrides[id]
         if (override) { consumed[id] = true; emit(override, s) }
-        else if (!excluded[s]) emit(p, s, p)
+        else if (!excluded[s.civil]) emit(p, s, p)
       })
     })
-    Object.keys(overrides).forEach(function (id) { if (!consumed[id]) emit(overrides[id], date(first(overrides[id], 'RECURRENCE-ID')).ms) })
+    Object.keys(overrides).forEach(function (id) { if (!consumed[id]) emit(overrides[id], date(first(overrides[id], 'RECURRENCE-ID'), opts)) })
     return { ok: true, error: '', events: events }
   } catch (e) { return fail(e.message || 'Malformed calendar') }
 }

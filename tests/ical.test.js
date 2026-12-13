@@ -10,8 +10,29 @@ test('weekly COUNT limits occurrences', () => { const r = parse([event('a', 'DTS
 test('monthly ordinal second Tuesday', () => { const r = parse([event('a', 'DTSTART:20260113T100000Z\r\nRRULE:FREQ=MONTHLY;COUNT=2;BYDAY=2TU')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-13', '2026-02-10']) })
 test('EXDATE and RECURRENCE-ID override retain identity', () => { const r = parse([event('a', 'DTSTART:20260106T100000Z\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20260113T100000Z'), event('a', 'RECURRENCE-ID:20260120T100000Z\r\nDTSTART:20260121T120000Z\r\nSUMMARY:Moved')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-06', '2026-01-21', '2026-01-27']); assert.match(r.events[1].key, /20260120|1768903200000/) })
 test('exclusive DATE DTEND becomes inclusive HEY days', () => { const r = parse([event('a', 'DTSTART;VALUE=DATE:20260103\r\nDTEND;VALUE=DATE:20260106')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events[0].dates, ['2026-01-03', '2026-01-04', '2026-01-05']); assert.equal(r.events[0].endsAt, '2026-01-05T00:00:00Z') })
-test('TZID crossing UTC midnight', () => { const r = parse([event('a', 'DTSTART;TZID=America/New_York:20260106T230000\r\nDURATION:PT2H')]); assert.equal(r.ok, true, r.error); assert.equal(r.events[0].startsAt, '2026-01-07T04:00:00.000Z'); assert.deepEqual(r.events[0].dates, ['2026-01-06', '2026-01-07']) })
+test('TZID crossing UTC midnight', () => { const r = parse([event('a', 'DTSTART;TZID=America/New_York:20260106T230000\r\nDURATION:PT2H')], { zoneOffsets: { 'America/New_York': -300 } }); assert.equal(r.ok, true, r.error); assert.equal(r.events[0].startsAt, '2026-01-07T04:00:00.000Z'); assert.deepEqual(r.events[0].dates, ['2026-01-06', '2026-01-07']) })
 test('folded escaped TEXT and markup remain neutralized by display path', () => { const r = parse([event('a', 'DTSTART:20260106T100000Z\r\nSUMMARY:<img src=x onerror=alert(1)>\\, team\r\n meeting\r\nCATEGORIES:Circle')], { circledCategories: ['Circle'] }); assert.equal(r.ok, true, r.error); assert.equal(r.events[0].circled, true); assert.match(r.events[0].title, /, teammeeting/); assert.doesNotMatch(hey.safeDisplayText(r.events[0].title), /<img/) })
 test('malicious recurrence fails rather than truncating silently', () => { const r = parse([event('a', 'DTSTART:20260101T100000Z\r\nRRULE:FREQ=DAILY;COUNT=1000')]); assert.equal(r.ok, false); assert.match(r.error, /cap/) })
 test('malformed ICS and unsupported RRULE return errors', () => { assert.equal(ical.parse('BEGIN:VCALENDAR\nBEGIN:VEVENT').ok, false); assert.equal(parse([event('a', 'DTSTART:20260101T100000Z\r\nRRULE:FREQ=MONTHLY;BYSETPOS=1')]).ok, false) })
 test('RDATE and cancelled overrides', () => { const r = parse([event('a', 'DTSTART:20260101T100000Z\r\nRDATE:20260103T100000Z\r\nRRULE:FREQ=DAILY;COUNT=2'), event('a', 'RECURRENCE-ID:20260102T100000Z\r\nDTSTART:20260102T100000Z\r\nSTATUS:CANCELLED')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-01', '2026-01-03']) })
+test('weekly civil 9am survives spring DST with RDATE, EXDATE and override', () => {
+  const zone = 'America/New_York', zoneOffsets = { [zone]: { '20260301': -300, '20260308': -240, '20260315': -240, '20260316': -240, '20260322': -240 } }
+  const r = parse([event('dst', 'DTSTART;TZID=' + zone + ':20260301T090000\r\nDTEND;TZID=' + zone + ':20260301T100000\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nRDATE;TZID=' + zone + ':20260322T090000\r\nEXDATE;TZID=' + zone + ':20260308T090000'), event('dst', 'RECURRENCE-ID;TZID=' + zone + ':20260315T090000\r\nDTSTART;TZID=' + zone + ':20260316T090000\r\nDURATION:PT1H')], { from: '2026-03-01T00:00:00Z', to: '2026-04-01T00:00:00Z', zoneOffsets })
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual(r.events.map(x => x.startsAt), ['2026-03-01T14:00:00.000Z', '2026-03-16T13:00:00.000Z', '2026-03-22T13:00:00.000Z'])
+  assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-03-01', '2026-03-16', '2026-03-22'])
+  assert.match(r.events[1].key, /20260315T090000/)
+})
+test('unknown TZID is flagged rather than inferred', () => {
+  const r = parse([event('unknown', 'DTSTART;TZID=Mars/Olympus:20260106T090000')])
+  assert.equal(r.ok, true, r.error)
+  assert.equal(r.events[0].unknownZone, true)
+  assert.equal(r.events[0].startsAt, '2026-01-06T09:00:00.000Z')
+})
+test('host systemZone uses local timezone including DST without Intl', () => {
+  const { spawnSync } = require('node:child_process')
+  const source = `const ical = require('./ical.js'); console.log(JSON.stringify(ical.parse(${JSON.stringify(calendar([event('host', 'DTSTART;TZID=America/New_York:20260301T090000\r\nRRULE:FREQ=WEEKLY;COUNT=3')]))}, {from:'2026-03-01T00:00:00Z',to:'2026-03-25T00:00:00Z',systemZone:'America/New_York'}).events.map(e => e.startsAt)))`
+  const result = spawnSync(process.execPath, ['-e', source], { cwd: require('node:path').resolve(__dirname, '..'), env: { ...process.env, TZ: 'America/New_York' }, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout), ['2026-03-01T14:00:00.000Z', '2026-03-08T13:00:00.000Z', '2026-03-15T13:00:00.000Z'])
+})
