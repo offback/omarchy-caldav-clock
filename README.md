@@ -1,6 +1,6 @@
 # CalDAV Clock
 
-An Omarchy clock whose calendar popup shows your CalDAV calendars, including Nextcloud and Radicale, without storing credentials in shell settings.
+An Omarchy clock whose popup speaks CalDAV—the standard behind Nextcloud, Radicale, Baikal, Fastmail, iCloud and any SabreDAV server—without storing credentials in shell settings.
 
 ![Calendar popup preview](preview.png)
 
@@ -10,7 +10,7 @@ Rings on chosen calendars, quiet dots for everything else, hover details with lo
 
 ## Requirements
 
-Omarchy with the shell plugin system, Node.js 18+ (`node`) and `curl` (both ship with Omarchy), and a CalDAV server. The discovery example also uses `jq`.
+Omarchy with the shell plugin system, Node.js 18+ (`node`) and `curl` (install `nodejs` and `curl` if missing), and a CalDAV server.
 
 ## Install
 
@@ -18,17 +18,31 @@ Omarchy with the shell plugin system, Node.js 18+ (`node`) and `curl` (both ship
 omarchy plugin add https://github.com/offback/omarchy-caldav-clock --enable
 ```
 
-This is the intended repository URL once published; for now install your local checkout. The widget lands in the center bar section; click the clock to confirm the calendar panel loads.
+Install from this repository URL. Until it is published, install a local checkout instead with `omarchy plugin add /path/to/omarchy-caldav-clock --enable`. The widget lands in the center bar section; click the clock to confirm the calendar panel loads.
 
 ## Quick start
 
-1. Discover calendar collection URLs. Replace `<host>` and `<user>`; enter your app password when curl prompts. Nextcloud uses this path; for Radicale substitute its collection home. Copy calendar collection URLs (not individual `.ics` files). The `jq` expression extracts hrefs from a simple DAV XML response; inspect the XML directly if your server uses prefixed tags or escaped hrefs.
+1. Discover calendar collection URLs (not `.ics` event URLs). Replace `<host>` and `<user>`; curl prompts for the password. First ask the server root (or `https://<host>/.well-known/caldav`) for `current-user-principal`; then ask that principal for `calendar-home-set`. Use the returned hrefs as the next URL (prepend `https://<host>` to a path-only href):
 
    ```sh
-   curl --fail --silent --show-error --user '<user>' -X PROPFIND -H 'Depth: 1' -H 'Content-Type: application/xml' --data '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' 'https://<host>/remote.php/dav/calendars/<user>/' | jq -R -s '[match("<([[:alnum:]_]+:)?href[^>]*>([^<]+)</([[:alnum:]_]+:)?href>"; "g").captures[1].string | if startswith("/") then "https://<host>" + . else . end]'
+   curl -sS --fail --anyauth --user '<user>' -X PROPFIND -H 'Depth: 0' -H 'Content-Type: application/xml' --data '<d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>' 'https://<host>/' | grep -o '<[^>]*href[^>]*>[^<]*</[^>]*href>'
+   curl -sS --fail --anyauth --user '<user>' -X PROPFIND -H 'Depth: 0' -H 'Content-Type: application/xml' --data '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-home-set/></d:prop></d:propfind>' 'https://<host>/<principal-path>' | grep -o '<[^>]*href[^>]*>[^<]*</[^>]*href>'
+   curl -sS --fail --anyauth --user '<user>' -X PROPFIND -H 'Depth: 1' -H 'Content-Type: application/xml' --data '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' 'https://<host>/<calendar-home-path>' | grep -o '<[^>]*href[^>]*>[^<]*</[^>]*href>'
    ```
 
-   A collection URL looks like `https://cloud.example.com/remote.php/dav/calendars/<user>/<calendar>/`.
+   Replace `<principal-path>` and `<calendar-home-path>` with the returned paths without their initial `/`; if an href is already absolute, use it as the full URL instead. Inspect the response without `grep` if needed to distinguish calendar collections (`<calendar/>` in `resourcetype`) from the home and other children; XML prefixes and escaped hrefs vary. `jq` can help parse a transformed response but is not required. Nextcloud's `/.well-known/caldav` may 301 to an `http://` URL: use `-L` only knowingly, or start at `https://<host>/remote.php/dav/` instead.
+
+   Common starting points — trust the discovery output over this table (paths vary by version):
+
+   | Server | Starting point | Auth note |
+   | --- | --- | --- |
+   | Nextcloud / ownCloud | `https://<host>/remote.php/dav/calendars/<user>/` | Often app password |
+   | SabreDAV (Baikal etc.) | `https://<host>/dav.php/calendars/<user>/` (or `/remote.php/dav/`) | Server-specific |
+   | Radicale | `https://<host>/<user>/` | Server-specific |
+   | Fastmail | `https://caldav.fastmail.com/dav/calendars/user/<email>/` | App password |
+   | iCloud | `https://caldav.icloud.com/` | App-specific password; DSID in hrefs |
+
+   The configuration below is one fully worked Nextcloud example; substitute your own discovered collection URLs and origin for another server. A Nextcloud collection URL looks like `https://cloud.example.com/remote.php/dav/calendars/<user>/<calendar>/`.
 
 2. After installation, edit the clock entry in `~/.config/omarchy/shell.json` under `bar.layout.center` (preserve other entries and sections). The shell's plugin installer supplies the `id`; merge these fields into that existing entry:
 
@@ -78,7 +92,7 @@ Importance is a per-calendar allowlist: `caldavCircledCalendars` rings selected 
 
 ## How sync works
 
-The shell polls every 15 minutes; unchanged ctags short-circuit event downloads. A bounded snapshot is stored at `~/.cache/omarchy-caldav-clock/caldav-snapshots.json`. On refresh failure the previous events remain visible and a sync-paused notice appears. The validated cache is only a freshness hint. There is no websocket push.
+The shell polls every 15 minutes; unchanged ctags short-circuit event downloads. A bounded snapshot is stored at `~/.cache/omarchy-caldav-clock/caldav-snapshots.json`. On refresh failure the previous events remain visible and a sync-paused notice appears. The validated cache is only a freshness hint. Servers without the optional Apple-namespaced `calendar-color` use the theme accent; without optional `getctag`, every refresh performs a REPORT. Curl negotiates Basic or Digest authentication from the same `user =` config, so Digest needs no extra plugin setting. There is no push support on any server.
 
 ## Security
 

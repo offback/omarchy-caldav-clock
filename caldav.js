@@ -24,7 +24,8 @@ function parseMultistatus(xml) {
     if (!success && /<(?:[\w.-]+:)?status\s*>/i.test(part)) continue
     var href = extract(part, 'href'); if (!href) continue
     var color = extract(part, 'calendar-color')
-    entries.push({ href: href, etag: extract(part, 'getetag'), ctag: extract(part, 'getctag'), displayName: extract(part, 'displayname').replace(/<[^>]*>/g, ''), calendarColor: /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/.test(color) ? color.slice(0, 7) : '', supportsEvents: /<(?:[\w.-]+:)?comp\b[^>]*\bname\s*=\s*["']VEVENT["']/i.test(part), calendarData: extract(part, 'calendar-data') })
+    var componentSet = /<(?:[\w.-]+:)?supported-calendar-component-set\b/i.test(part)
+    entries.push({ href: href, etag: extract(part, 'getetag'), ctag: extract(part, 'getctag'), displayName: extract(part, 'displayname').replace(/<[^>]*>/g, ''), calendarColor: /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/.test(color) ? color.slice(0, 7) : '', supportsEvents: !componentSet || /<(?:[\w.-]+:)?comp\b[^>]*\bname\s*=\s*["']VEVENT["']/i.test(part), calendarData: extract(part, 'calendar-data') })
   }
   return { ok: true, error: '', entries: entries }
 }
@@ -41,15 +42,21 @@ function curlConfig(username, password) {
   }
   return 'user = ' + quoted(username + ':' + password) + '\n'
 }
-function curlArgs(url, configPath, bodyPath, method, outputPath) {
-  var u = new URL(url)
-  if (u.protocol !== 'https:' || u.username || u.password || u.hash) throw Error('CalDAV URL must be HTTPS without embedded credentials')
-  if (!/^\/[\w%./~-]+$/.test(u.pathname)) throw Error('Unsafe CalDAV path')
+function validUrl(value) {
+  if (typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value) || /[?#]/.test(value) || !/^https:\/\//i.test(value)) throw Error('Invalid CalDAV URL')
+  var rawPath = value.slice(value.indexOf('/', 8))
+  if (rawPath.startsWith('-') || rawPath.split('/').some(segment => /^(?:\.|%2e){2}$/i.test(segment) || /^(?:\.|%2e)$/i.test(segment))) throw Error('Invalid CalDAV URL')
+  var u = new URL(value)
+  if (u.protocol !== 'https:' || u.username || u.password || !u.hostname || u.search || u.hash) throw Error('Invalid CalDAV URL')
+  return u.href
+}
+function curlArgs(url, configPath, bodyPath, method, outputPath, depth) {
+  validUrl(url)
   if (![configPath === '-' ? null : configPath, bodyPath, outputPath].filter(Boolean).every(p => /^\/[\w%./~-]+$/.test(p))) throw Error('Unsafe temporary path')
   if (method !== 'REPORT' && method !== 'PROPFIND') throw Error('Invalid DAV method')
-  var args = ['--fail', '--silent', '--show-error', '--max-time', '15', '--config', configPath, '-X', method, '-H', 'Depth: 1', '-H', 'Content-Type: application/xml; charset=utf-8']
+  var args = ['--fail', '--silent', '--show-error', '--anyauth', '--max-time', '15', '--config', configPath, '-X', method, '-H', 'Depth: ' + (depth === 0 ? '0' : '1'), '-H', 'Content-Type: application/xml; charset=utf-8']
   if (bodyPath) args.push('--data-binary', '@' + bodyPath)
   args.push('--output', outputPath || '-', '--write-out', '%{http_code}', url)
   return args
 }
-if (typeof module !== 'undefined') module.exports = { parseMultistatus: parseMultistatus, reportBody: reportBody, curlArgs: curlArgs, curlConfig: curlConfig }
+if (typeof module !== 'undefined') module.exports = { parseMultistatus: parseMultistatus, reportBody: reportBody, validUrl: validUrl, curlArgs: curlArgs, curlConfig: curlConfig }

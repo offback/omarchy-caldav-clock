@@ -13,3 +13,7 @@ The shell starts a separate Node worker for CalDAV transport and parsing. This d
 | Process trust | Shell and worker use argument arrays, without shell interpolation of event data or secrets in process argv. Curl does not follow redirects. | PATH can substitute `node` or `curl`; replacing the plugin's JS gives the same-user attacker code execution. Review and pin deployed commits. |
 
 Regression coverage includes private-address refusal (the security tests use loopback and private addresses exclusively as rejected inputs), ctag/cache validation, malformed DAV and ICS limits, and transport cleanup. Run `node --test tests/*.test.js` after changes.
+
+## CalDAV interoperability
+
+`caldav.js:27-28` treats absent `supported-calendar-component-set` as VEVENT-capable; an explicit set without VEVENT is skipped. `caldav-transport.js:231-235` retries a missing self entry with PROPFIND Depth: 0, then proceeds without metadata if still absent. `caldav-transport.js:236-239` uses optional `getctag` only when present: without it each refresh performs REPORT. Apple-namespaced `calendar-color` is optional (`caldav.js:26-28`); absent colour falls back to accent in the panel. `caldav.js:57` sets curl `--anyauth` with the same `user =` config (`caldav.js:38-43`), allowing Basic or Digest negotiation. No push is implemented (`Service.qml` polls).

@@ -79,12 +79,9 @@ function intlOffset(zone, civil) {
     return result
   } catch (_) { return null }
 }
-function validUrl(value) {
-  const u = new URL(value)
-  if (u.protocol !== 'https:' || u.username || u.password || u.hash || u.search || !/^\/[\w%./~-]+$/.test(u.pathname)) throw Error('Invalid CalDAV URL')
-  return u.href
-}
+function validUrl(value) { return dav.validUrl(value) }
 function safeHref(base, href) {
+  if (typeof href !== 'string' || /[\x00-\x1f\x7f?#]/.test(href) || href.split('/').some(s => /^(?:\.|%2e){1,2}$/i.test(s))) throw Error('Invalid DAV href')
   const u = new URL(href, base)
   if (u.origin !== new URL(base).origin) throw Error('Cross-origin DAV href')
   return validUrl(u.href)
@@ -96,7 +93,8 @@ function originKey(url) {
 }
 function pinnedOrigin(value) {
   if (value === undefined) throw failure('credential-origin-missing', 'Add "origin" to ~/.config/omarchy/omarchy-caldav-clock/caldav.json (for example "https://cloud.example.com")')
-  if (typeof value === 'string' && value.endsWith('/') && !value.endsWith('//')) value = value.slice(0, -1)
+  if (typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value)) throw failure('credential-origin-invalid', 'Invalid credential origin')
+  if (value.endsWith('/') && !value.endsWith('//')) value = value.slice(0, -1)
   if (typeof value !== 'string' || !/^https:\/\/[^/?#]+$/i.test(value)) throw failure('credential-origin-invalid', 'Invalid credential origin: use an HTTPS host with no path, query, fragment or userinfo')
   let u
   try { u = new URL(value) } catch (_) { throw failure('credential-origin-invalid', 'Invalid credential origin') }
@@ -161,13 +159,13 @@ function scavenge() {
 }
 scavenge()
 let stdinConfigSupported // determined once per process
-function request(url, method, body, config) {
+function request(url, method, body, config, depth = 1) {
   const dir = fs.mkdtempSync(path.join(tempRoots()[0], tempPrefix))
   const bodyPath = path.join(dir, 'body'), outputPath = path.join(dir, 'response'), configPath = path.join(dir, 'auth')
   try {
     fs.writeFileSync(bodyPath, body, { mode: 0o600, flag: 'wx' })
     function invoke(configArg) {
-      return spawnSync('curl', dav.curlArgs(url, configArg, bodyPath, method, outputPath), { input: configArg === '-' ? config : undefined, encoding: 'utf8', timeout: 18000, maxBuffer: 64 })
+      return spawnSync('curl', dav.curlArgs(url, configArg, bodyPath, method, outputPath, depth), { input: configArg === '-' ? config : undefined, encoding: 'utf8', timeout: 18000, maxBuffer: 64 })
     }
     let result
     if (stdinConfigSupported === false) {
@@ -231,8 +229,10 @@ function run(options, dependencies) {
     try {
     if (performance.now() >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
     const listing = timedFetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config)
-    const metadata = listing.find(e => safeHref(url, e.href) === url)
-    if (!metadata || !metadata.supportsEvents) continue
+    let metadata = listing.find(e => safeHref(url, e.href) === url)
+    if (!metadata) metadata = timedFetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config, 0).find(e => safeHref(url, e.href) === url)
+    metadata ||= { displayName: '', calendarColor: '', ctag: '', supportsEvents: true }
+    if (metadata.supportsEvents === false) continue
     const tag = metadata.ctag || ''
     tags[url] = tag
     if (tag && previous[url] === tag && Array.isArray(snapshots[url])) { all.push(...snapshots[url]); continue }
