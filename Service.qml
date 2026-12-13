@@ -407,9 +407,15 @@ Item {
     var to = new Date(Date.parse(last + "T00:00:00Z") + 7 * 86400000).toISOString()
     var windowKey = from + "/" + to
     if (!force && windowKey === _caldavWindow && Date.now() - _caldavLastFetch < refreshIntervalMs) return
+    var transportUrl = String(Qt.resolvedUrl("caldav-transport.js"))
+    if (!/^file:\/\/\/.+/.test(transportUrl)) {
+      caldavError = "CalDAV transport path is invalid"
+      return
+    }
+    var transportPath = transportUrl.replace(/^file:\/\//, "")
     _caldavWindow = windowKey
     caldavLoading = true
-    caldavProcess.command = ["node", Qt.resolvedUrl("caldav-transport.js").toLocalFile(), JSON.stringify({
+    caldavProcess.command = ["node", transportPath, JSON.stringify({
       from: from, to: to,
       caldavCalendarUrls: setting("caldavCalendarUrls", []),
       caldavCircledCategories: setting("caldavCircledCategories", []),

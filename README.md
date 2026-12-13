@@ -61,6 +61,10 @@ All standard `omarchy.clock` shortcuts apply (`Left`/`Right` or `[`/`]` for mont
 
 - `r`: Force-refresh HEY Calendar circles.
 
+## Development
+
+Quickshell may log "Local plugin changed" without re-evaluating an edited `Service.qml`. Run `omarchy restart shell` after changing it before diagnosing the running plugin.
+
 ## Tests
 
 ```bash
