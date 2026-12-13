@@ -47,6 +47,13 @@ Configured in `~/.config/omarchy/shell.json` under the `ironsidexxvi.hey-clock` 
 | `circleColor` | `"accent"`, `"hey-red"`, `"calendar"` | `"accent"` | Omarchy theme accent, HEY marker red, or event's HEY calendar color |
 | `openAction` | `"app"`, `"browser"`, `"none"` | `"app"` | What happens when clicking any date |
 | `liveUpdates` | `true`, `false` | `true` | Stay subscribed to HEY calendar changes via `hey watch` |
+| `sources` | `["hey"]`, `["caldav"]`, or both | `["hey"]` | Enabled calendar providers |
+| `caldavCalendarUrls` | HTTPS calendar collection URLs | `[]` | Explicit CalDAV collections; no discovery redirects |
+| `caldavCircledCategories` | iCalendar category strings | `[]` | Mark matching events as circled |
+| `caldavCircledCalendars` | Calendar collection URLs | `[]` | Circle every event in these calendars |
+| `caldavDayUrlTemplate` | HTTPS URL containing `{date}` | `""` | Optional date click target when HEY is disabled |
+
+CalDAV requires Node.js and curl. Put credentials **only** in `~/.config/omarchy/omarchy-hey-clock/caldav.json`, mode `0600` (and keep its directory private). Example: `{"username":"alice","password":"app-password"}` or `{"username":"alice","passwordCommand":["secret-tool","lookup","service","caldav"]}`. The command must print the password on stdout; never put a password in its arguments. Do not put credentials in shell settings. The worker creates 0600 temporary curl config/body files and removes them after each request. Polling runs every 15 minutes; unchanged ctags reuse the current window's snapshot. Events remain visible if a refresh fails.
 
 ## Keyboard Shortcuts (Calendar Open)
 

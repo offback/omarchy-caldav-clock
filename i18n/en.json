@@ -10,5 +10,7 @@
   "hey.notSignedIn": "Run \"hey auth login\" to sync HEY Calendar circles",
   "hey.syncError": "HEY Calendar sync paused",
   "hey.untitled": "Untitled event",
-  "hey.refresh": "Refresh HEY Calendar circles"
+  "hey.refresh": "Refresh HEY Calendar circles",
+  "caldav.setup": "Configure CalDAV calendars and a private 0600 caldav.json credential file",
+  "caldav.error": "CalDAV sync paused; previous events retained"
 }

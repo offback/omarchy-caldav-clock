@@ -33,7 +33,12 @@
       "circleStyle": "handdrawn",
       "circleColor": "accent",
       "openAction": "app",
-      "liveUpdates": true
+      "liveUpdates": true,
+      "sources": ["hey"],
+      "caldavCalendarUrls": [],
+      "caldavCircledCategories": [],
+      "caldavCircledCalendars": [],
+      "caldavDayUrlTemplate": ""
     },
     "schema": [
       {
@@ -77,7 +82,12 @@
         "label": "Live HEY sync",
         "defaultValue": true,
         "description": "Stay connected to HEY via hey watch so circled dates update automatically."
-      }
+      },
+      { "key": "sources", "type": "array", "label": "Calendar providers", "defaultValue": ["hey"], "description": "Use hey, caldav, or both. Credentials are never stored here." },
+      { "key": "caldavCalendarUrls", "type": "array", "label": "CalDAV calendars", "defaultValue": [], "description": "Explicit HTTPS calendar collection URLs (not discovery endpoints)." },
+      { "key": "caldavCircledCategories", "type": "array", "label": "Circled categories", "defaultValue": [], "description": "Circle events with these exact iCalendar categories." },
+      { "key": "caldavCircledCalendars", "type": "array", "label": "Circled calendars", "defaultValue": [], "description": "Circle every event from these HTTPS calendar collection URLs." },
+      { "key": "caldavDayUrlTemplate", "type": "string", "label": "CalDAV day URL", "defaultValue": "", "description": "Optional HTTPS URL with {date} placeholder for opening a CalDAV day." }
     ]
   }
 }

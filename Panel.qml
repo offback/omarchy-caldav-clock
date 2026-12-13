@@ -67,9 +67,16 @@ Panel {
     : (service ? service.eventsByDate : ({}))
 
   readonly property string heyStatusNotice: {
-    if (previewCircledDates !== null || !service || !service.probed) return ""
+    if (previewCircledDates !== null || !service || !service.heyEnabled || !service.probed) return ""
     if (!service.installed) return strings.t("hey.notInstalled")
     if (!service.authenticated) return strings.t("hey.notSignedIn")
+    return ""
+  }
+
+  readonly property string caldavStatusNotice: {
+    if (previewCircledDates !== null || !service || !service.caldavEnabled) return ""
+    if (service.caldavError) return strings.t("caldav.error")
+    if (!service.caldavReady && !service.caldavLoading) return strings.t("caldav.setup")
     return ""
   }
 
@@ -129,9 +136,21 @@ Panel {
     if (root.circleColorMode === "calendar") {
       var firstCircled = HeyModel.firstCircledEvent(events)
       var firstColor = firstCircled && firstCircled.calendarColor ? firstCircled.calendarColor : ""
+      if (/^#[0-9a-fA-F]{6}$/.test(firstColor)) return firstColor
       if (firstColor) return HeyModel.heyCalendarHex(firstColor, String(Commons.Color.accent))
     }
     return Commons.Color.accent
+  }
+
+  function openDay(dateKey, events) {
+    if (openAction === "none" || !service) return
+    if (service.heyEnabled) { service.openDayInHey(dateKey); return }
+    if (!service.caldavEnabled || !Array.isArray(events) || !events.length) return
+    var template = String(setting("caldavDayUrlTemplate", ""))
+    if (!/^https:\/\/[^\s@/#?]+\/[^\s]*\{date\}[^\s]*$/.test(template) || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return
+    var url = template.replace("{date}", dateKey)
+    if (openAction === "app") Quickshell.execDetached(["omarchy-launch-webapp", url])
+    else Qt.openUrlExternally(url)
   }
 
   function tooltipForDay(events) {
@@ -757,7 +776,7 @@ Panel {
                         cursorShape: dayCell.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: {
                           if (dayCell.clickable && root.service) {
-                            root.service.openDayInHey(dayCell.modelData.key)
+                            root.openDay(dayCell.modelData.key, dayCell.dayEvents)
                           }
                         }
 
@@ -849,6 +868,22 @@ Panel {
               horizontalAlignment: Text.AlignHCenter
               wrapMode: Text.WordWrap
               text: root.heyStatusNotice
+              color: Qt.darker(root.contentForeground, 1.65)
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.caption
+            }
+          }
+          Item {
+            visible: root.caldavStatusNotice !== ""
+            width: parent.width
+            height: visible ? caldavNoticeText.implicitHeight + Style.space(4) : 0
+            PlainText {
+              id: caldavNoticeText
+              anchors.horizontalCenter: parent.horizontalCenter
+              width: gridColumn.width
+              horizontalAlignment: Text.AlignHCenter
+              wrapMode: Text.WordWrap
+              text: root.caldavStatusNotice
               color: Qt.darker(root.contentForeground, 1.65)
               font.family: root.contentFontFamily
               font.pixelSize: Style.font.caption

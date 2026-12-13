@@ -25,6 +25,27 @@ Item {
 
   // Map of "YYYY-MM-DD" -> array of HEY event objects (each tagged with `circled`).
   property var eventsByDate: ({})
+  property var caldavEvents: []
+  property var caldavTags: ({})
+  property var caldavSnapshots: ({})
+  property bool caldavLoading: false
+  property string caldavError: ""
+  property bool caldavReady: false
+  readonly property var sources: Array.isArray(setting("sources", ["hey"])) ? setting("sources", ["hey"]) : ["hey"]
+  readonly property bool heyEnabled: sources.indexOf("hey") !== -1
+  readonly property bool caldavEnabled: sources.indexOf("caldav") !== -1
+  onSourcesChanged: {
+    if (!heyEnabled) stopWatch()
+    if (active && heyEnabled) ensureProbedAndLoaded()
+    if (active && caldavEnabled) refreshCaldav()
+    rebuildEventMap()
+  }
+  onSettingsChanged: {
+    _caldavLastFetch = 0
+    caldavTags = ({})
+    caldavSnapshots = ({})
+    if (active && caldavEnabled) refreshCaldav()
+  }
 
   readonly property bool liveUpdatesEnabled: setting("liveUpdates", true) !== false
   readonly property string openAction: {
@@ -69,7 +90,8 @@ Item {
       stopWatch()
       return
     }
-    ensureProbedAndLoaded()
+    if (heyEnabled) ensureProbedAndLoaded()
+    if (caldavEnabled) refreshCaldav()
   }
 
   onLiveUpdatesEnabledChanged: {
@@ -85,12 +107,13 @@ Item {
       var now = new Date()
       var grid = ClockModel.monthGrid(now.getFullYear(), now.getMonth(), 0, ClockModel.keyForDate(now))
       _activeAnchors = HeyModel.weekAnchorsForGrid(grid)
-      ensureProbedAndLoaded()
+      if (heyEnabled) ensureProbedAndLoaded()
+      if (caldavEnabled) refreshCaldav()
     }
   }
 
   function ensureProbedAndLoaded() {
-    if (!active) return
+    if (!active || !heyEnabled) return
     if (probeProcess.running) return
     _probeStdout = ""
     _probeStderr = ""
@@ -102,6 +125,8 @@ Item {
     if (!active) return
     var anchors = HeyModel.weekAnchorsForGrid(weeks)
     _activeAnchors = anchors
+    if (caldavEnabled) refreshCaldav(false)
+    if (!heyEnabled) return
     if (!probed) {
       ensureProbedAndLoaded()
       return
@@ -118,6 +143,8 @@ Item {
   // refresh or live HEY watch updates). Keeps current UI state until new weeks arrive.
   function refreshAll() {
     if (!active) return
+    if (caldavEnabled) refreshCaldav(true)
+    if (!heyEnabled) return
     _generation++
     _weekCache = ({})
     _weekCacheOrder = []
@@ -151,6 +178,8 @@ Item {
 
   function refreshIfStale() {
     if (!active) return
+    if (caldavEnabled) refreshCaldav(false)
+    if (!heyEnabled) return
     var age = Date.now() - (lastUpdated instanceof Date ? lastUpdated.getTime() : 0)
     if (!probed || !installed || !authenticated) {
       refreshAll()
@@ -173,12 +202,12 @@ Item {
 
   function rebuildEventMap() {
     var lists = []
-    for (var k in _weekCache) {
+    if (heyEnabled) for (var k in _weekCache) {
       if (Object.prototype.hasOwnProperty.call(_weekCache, k)) {
         lists.push(_weekCache[k])
       }
     }
-    eventsByDate = HeyModel.buildDateEventMap(lists)
+    eventsByDate = HeyModel.buildDateEventMap(lists.concat(caldavEnabled ? [caldavEvents] : []))
   }
 
   function scheduleMissingAnchors(anchors) {
@@ -254,7 +283,7 @@ Item {
     if (text === "missing") {
       installed = false
       authenticated = false
-      eventsByDate = ({})
+      rebuildEventMap()
       lastError = ""
       stopWatch()
       return
@@ -271,7 +300,7 @@ Item {
 
     authenticated = auth.authenticated
     if (!authenticated) {
-      eventsByDate = ({})
+      rebuildEventMap()
       lastError = ""
       stopWatch()
       return
@@ -283,7 +312,7 @@ Item {
   }
 
   function startWatch(isRetry) {
-    if (!active || !liveUpdatesEnabled || !installed || !authenticated) return
+    if (!active || !heyEnabled || !liveUpdatesEnabled || !installed || !authenticated) return
     if (watchProcess.running) return
     _watchStopping = false
     _watchRateLimited = false
@@ -350,7 +379,7 @@ Item {
       _watchStopping = false
       return
     }
-    if (!active || !liveUpdatesEnabled || !installed || !authenticated) return
+    if (!active || !heyEnabled || !liveUpdatesEnabled || !installed || !authenticated) return
     if (_watchRateLimited) {
       watchRestartTimer.interval = watchAbuseRestartMs
       watchRestartTimer.restart()
@@ -366,12 +395,68 @@ Item {
     watchRestartTimer.restart()
   }
 
+  // Parallel CalDAV transport; Node handles timezone-aware iCalendar outside QML.
+  property string _caldavWindow: ""
+  property double _caldavLastFetch: 0
+  function refreshCaldav(force) {
+    if (!active || !caldavEnabled || caldavProcess.running || !_activeAnchors.length) return
+    var from = _activeAnchors[0] + "T00:00:00Z"
+    var last = _activeAnchors[_activeAnchors.length - 1]
+    var to = new Date(Date.parse(last + "T00:00:00Z") + 7 * 86400000).toISOString()
+    var windowKey = from + "/" + to
+    if (!force && windowKey === _caldavWindow && Date.now() - _caldavLastFetch < refreshIntervalMs) return
+    if (windowKey !== _caldavWindow) { caldavTags = ({}); caldavSnapshots = ({}) }
+    _caldavWindow = windowKey
+    caldavLoading = true
+    var cached = JSON.stringify(caldavSnapshots)
+    if (cached.length > 48000) { caldavTags = ({}); caldavSnapshots = ({}) }
+    caldavProcess.command = ["node", Qt.resolvedUrl("caldav-transport.js").toLocalFile(), JSON.stringify({
+      from: from, to: to,
+      caldavCalendarUrls: setting("caldavCalendarUrls", []),
+      caldavCircledCategories: setting("caldavCircledCategories", []),
+      caldavCircledCalendars: setting("caldavCircledCalendars", []),
+      previous: caldavTags, snapshots: caldavSnapshots
+    })]
+    caldavProcess.running = true
+  }
+
+  Process {
+    id: caldavProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: caldavOutput; waitForEnd: true }
+    stderr: StdioCollector { waitForEnd: true }
+    onExited: function(exitCode) {
+      root.caldavLoading = false
+      try {
+        var response = JSON.parse(caldavOutput.text)
+        if (exitCode !== 0 || !response.ok || !Array.isArray(response.events)) throw Error(response.error || "CalDAV sync failed")
+        root.caldavEvents = response.events
+        root.caldavTags = response.tags
+        root.caldavSnapshots = response.snapshots
+        root.caldavError = ""
+        root.caldavReady = true
+        root._caldavLastFetch = Date.now()
+        root.rebuildEventMap()
+      } catch (e) { root.caldavError = "CalDAV sync failed; previous events retained" }
+      if (root._activeAnchors.length && root._caldavWindow.indexOf(root._activeAnchors[0] + "T00:00:00Z/") !== 0)
+        Qt.callLater(function() { root.refreshCaldav(false) })
+    }
+  }
+
+  Timer {
+    interval: root.refreshIntervalMs
+    running: root.active && root.caldavEnabled
+    repeat: true
+    onTriggered: root.refreshCaldav(true)
+  }
+
   // Periodic safety-net refresh alongside live `hey watch`.
   Timer {
     id: periodicRefreshTimer
     interval: root.refreshIntervalMs
     repeat: true
-    running: root.active && root.installed && root.authenticated
+    running: root.active && root.heyEnabled && root.installed && root.authenticated
     onTriggered: root.refreshAll()
   }
 
