@@ -21,6 +21,16 @@ test('PROPFIND ctag and REPORT parse events; unchanged ctag skips REPORT', () =>
   assert.deepEqual(calls, ['PROPFIND'])
   assert.deepEqual(again.events, first.events)
 })
+test('bad event in one calendar preserves the good calendar', () => {
+  const good = 'https://example.org/dav/good/'
+  const bad = 'https://example.org/dav/bad/'
+  const result = transport.run({ ...opts, caldavCalendarUrls: [bad, good] }, { config: 'x', request(target, method) {
+    if (method === 'PROPFIND') return [{ href: new URL(target).pathname, ctag: 'v1', supportsEvents: true }]
+    return [{ href: new URL(target).pathname + 'one.ics', calendarData: target === bad ? 'not an ICS' : 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:good\nDTSTART;VALUE=DATE:20261213\nEND:VEVENT\nEND:VCALENDAR' }]
+  } })
+  assert.deepEqual(result.events.map(e => e.id), ['good'])
+  assert.deepEqual(result.errors, [bad])
+})
 test('curl transport uses private temp files and cleans them after exit', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-curl-test-'))
   const curl = path.join(dir, 'curl')

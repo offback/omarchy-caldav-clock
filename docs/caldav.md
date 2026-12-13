@@ -1,6 +1,6 @@
 # CalDAV provider design (offline core first)
 
-HEY remains the default and its Service.qml processes, watch stream, cache and UI behavior remain unchanged. This branch implements only the offline parser and request builder; no credentials are read and no network requests are made by the plugin yet.
+HEY remains the default. The optional CalDAV provider runs as a separate worker and does not alter the HEY watch or its cache.
 
 ## Integration map
 
@@ -15,4 +15,8 @@ Recommend both category tokens and calendar allowlist for `circled`, with opt-in
 
 ## Cost boundary
 
-A bounded RFC5545 subset is feasible offline; full timezone definitions, BYSETPOS, BYWEEKNO, BYYEARDAY, complex BYDAY/BYMONTHDAY intersections, DST ambiguity policies, and arbitrarily large recurrence histories need a calendar engine/library. Unsupported recurrence parts must fail explicitly, not silently produce wrong dates. Strip VTIMEZONE and use host Intl timezone data for TZID; custom non-IANA zones cannot be resolved.
+A bounded RFC5545 subset is feasible offline; full timezone definitions, BYSETPOS, BYWEEKNO, BYYEARDAY, complex BYDAY/BYMONTHDAY intersections, DST ambiguity policies, and arbitrarily large recurrence histories need a calendar engine/library. Unsupported recurrence parts must fail explicitly, not silently produce wrong dates.
+
+## Timezones
+
+The QML parser does not use Intl. Recurrences expand in civil time. The worker reads the host IANA zone from TZ or /etc/localtime and accepts optional `caldavZoneOffsets` in non-secret settings: TZID to milliseconds east of UTC, a date-keyed map, or `{ "transition": "YYYYMMDDTHHMMSS", "before": ms, "after": ms }`. Unknown TZIDs fall back to host-local time and carry `zoneUnresolved: true`; they are not guaranteed to show the right clock time. Custom VTIMEZONE rules and complex RRULE parts remain unsupported. No push transport is implemented; CalDAV polls every 15 minutes.

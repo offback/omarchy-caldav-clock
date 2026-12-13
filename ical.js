@@ -20,12 +20,15 @@ function props(block) {
   return out
 }
 function first(p, name) { return p[name] && p[name][0] }
-// Offsets are minutes east of UTC, keyed by TZID and optionally civil date.
+// Offsets are milliseconds east of UTC, keyed by TZID and optionally civil date.
 // Without an explicit mapping an unknown TZID is retained and flagged, never guessed.
 function offsetFor(zone, civil, opts) {
   var entry = opts.zoneOffsets && opts.zoneOffsets[zone]
-  if (entry && typeof entry === 'object') entry = entry[civil] === undefined ? entry[civil.slice(0, 4) + '-' + civil.slice(4, 6) + '-' + civil.slice(6, 8)] : entry[civil]
-  return typeof entry === 'number' && isFinite(entry) && Math.abs(entry) <= 1440 ? entry : null
+  if (entry && typeof entry === 'object') {
+    if (typeof entry.transition === 'string' && typeof entry.before === 'number' && typeof entry.after === 'number') entry = civil < entry.transition.replace(/[-:]/g, '') ? entry.before : entry.after
+    else entry = entry[civil] === undefined ? entry[civil.slice(0, 4) + '-' + civil.slice(4, 6) + '-' + civil.slice(6, 8)] : entry[civil]
+  }
+  return typeof entry === 'number' && isFinite(entry) && Math.abs(entry) <= 86400000 ? entry : null
 }
 function civilMs(c) { return Date.UTC(+c.slice(0, 4), +c.slice(4, 6) - 1, +c.slice(6, 8), +(c.slice(9, 11) || 0), +(c.slice(11, 13) || 0), +(c.slice(13, 15) || 0)) }
 function civilOf(ms) { var d = new Date(ms); return String(d.getUTCFullYear()).padStart(4, '0') + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0') + 'T' + String(d.getUTCHours()).padStart(2, '0') + String(d.getUTCMinutes()).padStart(2, '0') + String(d.getUTCSeconds()).padStart(2, '0') }
@@ -44,11 +47,11 @@ function date(prop, opts) {
   var ms = naive
   var unknownZone = false
   if (!allDay && !m[7]) {
-    if (zone && zone === opts.systemZone || !zone) ms = new Date(y, mo - 1, d, h, mi, s).getTime()
+    if (!zone || zone === opts.systemZone) ms = new Date(y, mo - 1, d, h, mi, s).getTime()
     else {
       var offset = offsetFor(zone, v.slice(0, 8), opts)
-      if (offset === null) unknownZone = true
-      else ms = naive - offset * 60000
+      if (offset === null) { unknownZone = true; ms = new Date(y, mo - 1, d, h, mi, s).getTime() }
+      else ms = naive - offset
     }
   }
   return { ms: ms, allDay: allDay, civil: v.slice(0, 8) + (m[4] ? 'T' + m[4] + m[5] + m[6] : 'T000000'), zone: zone || '', utc: !!m[7], unknownZone: unknownZone, raw: v }
@@ -114,8 +117,8 @@ function occurrences(start, rule, from, to, opts) {
 }
 function civilKey(ms) { var d = new Date(ms); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0') }
 function keys(start, end, allDay, zone, opts, civil) {
-  var local = allDay || !!zone && zone !== 'UTC' && zone !== opts.systemZone
-  function key(ms) { var d = new Date(ms); return local ? civilKey(ms + (offsetFor(zone, civil.slice(0, 8), opts) || 0) * 60000) : zone === 'UTC' ? civilKey(ms) : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
+  var local = allDay || !!zone && zone !== 'UTC' && zone !== opts.systemZone && offsetFor(zone, civil.slice(0, 8), opts) !== null
+  function key(ms) { var d = new Date(ms); return local ? civilKey(ms + offsetFor(zone, civil.slice(0, 8), opts)) : zone === 'UTC' ? civilKey(ms) : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
   var out = [], a = allDay ? civil.slice(0, 4) + '-' + civil.slice(4, 6) + '-' + civil.slice(6, 8) : key(start)
   var last = allDay ? civilKey(Math.max(start, end - 1)) : key(Math.max(start, end - 1))
   for (var k = a, i = 0; k <= last && i < MAX_SPAN_DAYS; i++, k = civilKey(Date.parse(k + 'T00:00:00Z') + 86400000)) out.push(k)
@@ -161,7 +164,7 @@ function parse(raw, opts) {
       var circles = opts.circledCategories || [], calendars = opts.circledCalendars || []
       var allDay = st.allDay, startAt = allDay ? occurrence.civil.slice(0, 4) + '-' + occurrence.civil.slice(4, 6) + '-' + occurrence.civil.slice(6, 8) + 'T00:00:00Z' : new Date(actual).toISOString()
       var endAt = allDay ? civilKey(Math.max(actual, end - 1)) + 'T00:00:00Z' : new Date(end).toISOString()
-      events.push({ key: 'caldav|' + String(opts.calendarUrl || '') + '|' + uid + '|' + occurrence.civil, id: uid, title: text(first(p, 'SUMMARY') && first(p, 'SUMMARY').value).slice(0, 140), circled: categories.some(function (x) { return circles.indexOf(x) >= 0 }) || calendars.indexOf(opts.calendarUrl) >= 0, allDay: allDay, unknownZone: st.unknownZone || occurrence.unknownZone, startsAt: startAt, endsAt: endAt, startsMs: allDay ? 0 : actual, calendarName: String(opts.calendarName || '').slice(0, 80), calendarColor: /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/.test(opts.calendarColor || '') ? opts.calendarColor.toLowerCase() : '', dates: keys(actual, end, allDay, st.utc ? 'UTC' : st.zone, opts, master ? occurrence.civil : st.civil) })
+      events.push({ key: 'caldav|' + String(opts.calendarUrl || '') + '|' + uid + '|' + occurrence.civil, id: uid, title: text(first(p, 'SUMMARY') && first(p, 'SUMMARY').value).slice(0, 140), circled: categories.some(function (x) { return circles.indexOf(x) >= 0 }) || calendars.indexOf(opts.calendarUrl) >= 0, allDay: allDay, zoneUnresolved: st.unknownZone || occurrence.unknownZone, startsAt: startAt, endsAt: endAt, startsMs: allDay ? 0 : actual, calendarName: String(opts.calendarName || '').slice(0, 80), calendarColor: /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/.test(opts.calendarColor || '') ? opts.calendarColor.toLowerCase() : '', dates: keys(actual, end, allDay, st.utc ? 'UTC' : st.zone, opts, master ? occurrence.civil : st.civil) })
       if (events.length > MAX_EVENTS) throw Error('Occurrence cap exceeded')
     }
     masters.forEach(function (p) {

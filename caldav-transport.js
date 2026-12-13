@@ -51,6 +51,9 @@ function request(url, method, body, config) {
     try { fs.rmdirSync(dir) } catch (_) {}
   }
 }
+function systemZone() {
+  try { return process.env.TZ || fs.realpathSync('/etc/localtime').split('/zoneinfo/')[1] || '' } catch (_) { return process.env.TZ || '' }
+}
 function run(options, dependencies) {
   const fetch = dependencies && dependencies.request || request
   const urls = options.caldavCalendarUrls
@@ -61,8 +64,9 @@ function run(options, dependencies) {
   const config = dependencies && dependencies.config !== undefined ? dependencies.config : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-hey-clock/caldav.json'))
   const categories = Array.isArray(options.caldavCircledCategories) ? options.caldavCircledCategories.filter(x => typeof x === 'string' && x.length < 100).slice(0, 32) : []
   const circled = Array.isArray(options.caldavCircledCalendars) ? options.caldavCircledCalendars.map(validUrl) : []
-  const all = [], tags = {}, previous = options.previous || {}, snapshots = options.snapshots || {}
+  const all = [], tags = {}, errors = [], previous = options.previous || {}, snapshots = options.snapshots || {}
   for (const url of calendars) {
+    try {
     const listing = fetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"><d:prop><d:displayname/><cs:getctag/><c:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config)
     const metadata = listing.find(e => safeHref(url, e.href) === url)
     if (!metadata || !metadata.supportsEvents) continue
@@ -74,15 +78,20 @@ function run(options, dependencies) {
     for (const entry of entries) {
       safeHref(url, entry.href)
       if (!entry.calendarData) continue
-      const parsed = ical.parse(entry.calendarData, { from, to, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled })
+      const parsed = ical.parse(entry.calendarData, { from, to, systemZone: systemZone(), zoneOffsets: options.zoneOffsets || {}, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled })
       if (!parsed.ok) throw Error('Invalid calendar event data: ' + parsed.error)
       events.push(...parsed.events)
       if (events.length > 500) throw Error('Event cap exceeded')
     }
     snapshots[url] = events
     all.push(...events)
+    } catch (_) {
+      errors.push(url)
+      if (Array.isArray(snapshots[url])) all.push(...snapshots[url])
+      if (previous[url]) tags[url] = previous[url]
+    }
   }
-  return { events: all, tags, snapshots }
+  return { events: all, tags, snapshots, errors }
 }
 if (require.main === module) {
   try {

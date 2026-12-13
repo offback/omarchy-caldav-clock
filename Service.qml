@@ -415,6 +415,7 @@ Item {
       caldavCalendarUrls: setting("caldavCalendarUrls", []),
       caldavCircledCategories: setting("caldavCircledCategories", []),
       caldavCircledCalendars: setting("caldavCircledCalendars", []),
+      zoneOffsets: setting("caldavZoneOffsets", {}),
       previous: caldavTags, snapshots: caldavSnapshots
     })]
     caldavProcess.running = true
@@ -434,7 +435,7 @@ Item {
         root.caldavEvents = response.events
         root.caldavTags = response.tags
         root.caldavSnapshots = response.snapshots
-        root.caldavError = ""
+        root.caldavError = response.errors && response.errors.length ? "Some CalDAV calendars failed; previous events retained" : ""
         root.caldavReady = true
         root._caldavLastFetch = Date.now()
         root.rebuildEventMap()
