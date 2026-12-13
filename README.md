@@ -1,77 +1,113 @@
-# Omarchy HEY Clock (`ironsidexxvi.hey-clock`)
+# CalDAV Clock
 
-An Omarchy shell plugin (`clonedFrom: omarchy.clock`) that circles dates on Omarchy's menu-bar clock calendar whenever you have an event **Circled** (`highlighted: true`) on your HEY Calendar, and marks regular event days with subtle dots and hover previews.
+An Omarchy clock whose calendar popup shows your CalDAV calendars, including Nextcloud and Radicale, without storing credentials in shell settings.
 
-![Omarchy HEY Clock preview](preview.png)
+![Calendar popup preview](preview.png)
 
 ## Features
 
-- **Drop-in replacement for `omarchy.clock`**: Keeps every built-in Omarchy clock feature (bar format cycling, timezone picker, week-start toggle, ISO week numbers, year progress, Memento Mori, keyboard navigation, and `omarchy.clock` IPC shortcuts). Disabling this plugin cleanly restores the built-in clock.
-- **Crossed-`X` circle for Circled events**: Draws a crisp round circle with symmetric crossed `X` tips at the top (or a plain geometric ring) around any date with a Circled HEY event.
-- **Subtle dot for regular events**: Marks days with non-circled HEY events using a quiet dot beneath the date numeral so regular events never compete with circled dates.
-- **Live sync via `hey watch`**: Automatically updates indicators when events change in HEY, with a shared per-shell service, week-level caching across monitors, and background revalidation for async external calendar subscriptions.
-- **Hover details & quick open**: Hover any day with events to see localized start times and titles (with Circled events listed first and marked with `◎`); click any date to open that day in HEY Calendar.
-- **Theme & language aware**: Follows your Omarchy theme accent and language live.
+Rings on chosen calendars, quiet dots for everything else, hover details with localized times, click-through to a configured day URL, month/year navigation, and theme/language awareness.
 
 ## Requirements
 
-- [HEY CLI](https://hey.com) (`hey`) installed and signed in (`hey auth login`). If `hey` is not installed or signed out, the plugin falls back gracefully to the normal Omarchy clock.
+Omarchy with the shell plugin system, Node.js 18+ (`node`) and `curl` (both ship with Omarchy), and a CalDAV server. The discovery example also uses `jq`.
 
 ## Install
 
-```bash
-omarchy plugin add https://github.com/IronsideXXVI/omarchy-hey-clock --enable
+```sh
+omarchy plugin add https://github.com/offback/omarchy-caldav-clock --enable
 ```
 
-## Remove
+This is the intended repository URL once published; for now install your local checkout. The widget lands in the center bar section; click the clock to confirm the calendar panel loads.
 
-```bash
-omarchy plugin remove ironsidexxvi.hey-clock
-```
+## Quick start
 
-Or disable it without removing it:
+1. Discover calendar collection URLs. Replace `<host>` and `<user>`; enter your app password when curl prompts. Nextcloud uses this path; for Radicale substitute its collection home. Copy calendar collection URLs (not individual `.ics` files). The `jq` expression extracts hrefs from a simple DAV XML response; inspect the XML directly if your server uses prefixed tags or escaped hrefs.
 
-```bash
-omarchy plugin disable ironsidexxvi.hey-clock
-```
+   ```sh
+   curl --fail --silent --show-error --user '<user>' -X PROPFIND -H 'Depth: 1' -H 'Content-Type: application/xml' --data '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' 'https://<host>/remote.php/dav/calendars/<user>/' | jq -R -s '[match("<([[:alnum:]_]+:)?href[^>]*>([^<]+)</([[:alnum:]_]+:)?href>"; "g").captures[1].string | if startswith("/") then "https://<host>" + . else . end]'
+   ```
 
-Disabling or removing the plugin automatically restores Omarchy's built-in `omarchy.clock` to its original slot in the bar.
+   A collection URL looks like `https://cloud.example.com/remote.php/dav/calendars/<user>/<calendar>/`.
 
-## Settings
+2. After installation, edit the clock entry in `~/.config/omarchy/shell.json` under `bar.layout.center` (preserve other entries and sections). The shell's plugin installer supplies the `id`; merge these fields into that existing entry:
 
-Configured in `~/.config/omarchy/shell.json` under the `ironsidexxvi.hey-clock` entry (or via Omarchy bar settings):
+   ```json
+   {
+     "id": "offback.caldav-clock",
+     "caldavCalendarUrls": ["https://cloud.example.com/remote.php/dav/calendars/<user>/<calendar>/"],
+     "caldavCircledCalendars": ["https://cloud.example.com/remote.php/dav/calendars/<user>/<calendar>/"],
+     "circleColor": "calendar"
+   }
+   ```
 
-| Key | Options | Default | Description |
+3. Create the credential file with your real origin, username, and app password. Create it with a private editor to avoid recording a password in shell history; this placeholder command illustrates the format:
+
+   ```sh
+   install -d -m 700 "$HOME/.config/omarchy/omarchy-caldav-clock"
+   printf '%s\n' '{"origin":"https://cloud.example.com","username":"you@example.com","password":"<app-password>"}' > "$HOME/.config/omarchy/omarchy-caldav-clock/caldav.json"
+   chmod 600 "$HOME/.config/omarchy/omarchy-caldav-clock/caldav.json"
+   ```
+
+4. `omarchy restart shell`, then open the clock panel.
+
+## Configuration reference
+
+Settings are fields on the `id: "offback.caldav-clock"` entry in `~/.config/omarchy/shell.json` under `bar.layout` (normally `center`).
+
+| Setting | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `circleStyle` | `"handdrawn"`, `"ring"` | `"handdrawn"` | Hand-drawn pen loop or crisp geometric ring |
-| `circleColor` | `"accent"`, `"hey-red"`, `"calendar"` | `"accent"` | Omarchy theme accent, HEY marker red, or event's HEY calendar color |
-| `openAction` | `"app"`, `"browser"`, `"none"` | `"app"` | What happens when clicking any date |
-| `liveUpdates` | `true`, `false` | `true` | Stay subscribed to HEY calendar changes via `hey watch` |
-| `sources` | `["hey"]`, `["caldav"]`, or both | `["hey"]` | Enabled calendar providers |
-| `caldavCalendarUrls` | HTTPS calendar collection URLs | `[]` | Explicit CalDAV collections; no discovery redirects |
-| `caldavCircledCategories` | iCalendar category strings | `[]` | Mark matching events as circled |
-| `caldavCircledCalendars` | Calendar collection URLs | `[]` | Circle every event in these calendars |
-| `caldavDayUrlTemplate` | HTTPS URL containing `{date}` | `""` | Optional date click target when HEY is disabled |
+| `circleStyle` | `handdrawn` / `ring` | `handdrawn` | Hand-drawn loop or geometric ring. |
+| `circleColor` | `accent` / `calendar` | `accent` | Theme accent or calendar colour with accent fallback. |
+| `openAction` | `app` / `browser` / `none` | `app` | Open configured day URL in a web app/browser or disable. |
+| `weekStartDay` | weekday name or `null` | `null` | Week start; null follows locale. |
+| `birthYear` | integer | `0` | Optional life-progress display. |
+| `lifeExpectancy` | integer | `0` | Optional life-progress span. |
+| `caldavCalendarUrls` | HTTPS URL array | `[]` | Calendar collection URLs to sync. |
+| `caldavCircledCalendars` | HTTPS URL array | `[]` | Collections whose events get rings. |
+| `caldavCircledCategories` | string array | `[]` | iCalendar categories whose events get rings. |
+| `caldavDayUrlTemplate` | HTTPS URL string | `""` | Click target containing `{date}`; blank disables click-through. |
 
-CalDAV requires Node.js 18 or newer and curl. Put credentials **only** in `~/.config/omarchy/omarchy-hey-clock/caldav.json`, mode `0600` (and keep its directory private). The `origin` field is mandatory: existing installations must add this exact line inside the JSON object for the deployed Nextcloud host:
+### Credential file
 
-    "origin":"https://cloud.example.com",
+`~/.config/omarchy/omarchy-caldav-clock/caldav.json` must be mode `0600` in a private directory. Supply `origin`, `username`, and either `password` or `passwordCommand`, e.g. `{"origin":"https://cloud.example.com","username":"you@example.com","passwordCommand":["/usr/bin/secret-tool","lookup","service","caldav"]}`. The command needs a trusted absolute executable; its stdout supplies the secret, never argv. Mandatory HTTPS `origin` pinning prevents an accidental foreign collection URL from receiving credentials. One account/origin is supported per instance. Never store passwords in settings.
 
-For example: `{"origin":"https://cloud.example.com","username":"user","password":"app-password"}`. All calendar URLs must use that same HTTPS host and effective port; a missing origin disables network sync, and private/internal origins are refused. Alternatively use `"passwordCommand":["/usr/bin/secret-tool","lookup","service","caldav"]` in place of `password`; the executable must be an absolute executable path outside temporary directories. Helper arguments are visible in `ps`, so the secret belongs on stdout, never in argv. Do not put credentials in shell settings. The worker pipes the curl credential config through stdin (`-K -`), never argv or a temporary file on supported curl. It writes only the non-secret request body to an exclusive 0600 file in a private 0700 `hey-clock-dav-*` directory under `$XDG_RUNTIME_DIR` (or `os.tmpdir()` if unset), removes it after the request, and scavenges owned directories older than ten minutes on startup. If curl rejects stdin config, the worker warns and uses a private 0600 temporary config file for the rest of that worker process; upgrade curl to avoid this fallback. Polling runs every 15 minutes; unchanged ctags reuse a bounded 0600 snapshot at `~/.cache/omarchy-hey-clock/caldav-snapshots.json` for the same window and settings. The cache is a freshness hint, not a trusted store: its entire schema, event bounds, window, and pinned-origin URLs are validated before reuse; invalid caches cause a refetch. A local writer able to forge a fully valid snapshot and matching ctag can still influence an unchanged collection, so protect the cache directory from other writers. Events remain visible if a refresh fails.
+## What gets circled
 
-## Keyboard Shortcuts (Calendar Open)
+Importance is a per-calendar allowlist: `caldavCircledCalendars` rings selected calendars; everything else gets a quiet dot. `caldavCircledCategories` additionally rings tagged events. `circleColor: "calendar"` uses the calendar colour, falling back to the theme accent.
 
-All standard `omarchy.clock` shortcuts apply (`Left`/`Right` or `[`/`]` for months, `Up`/`Down` or `{`/`}` for years, `t`/`Enter` for today, `w` for week start), plus:
+## How sync works
 
-- `r`: Force-refresh HEY Calendar circles.
+The shell polls every 15 minutes; unchanged ctags short-circuit event downloads. A bounded snapshot is stored at `~/.cache/omarchy-caldav-clock/caldav-snapshots.json`. On refresh failure the previous events remain visible and a sync-paused notice appears. The validated cache is only a freshness hint. There is no websocket push.
+
+## Security
+
+- Credentials never enter shell settings or process argv; curl config normally arrives on stdin (legacy curl may need a private temporary file).
+- HTTPS origin pinning rejects mismatched and private/internal destinations.
+- Cache schema, event bounds, windows and URLs are validated; protect its directory from other writers.
+- Parser input and output are bounded; event titles are neutralized for display.
+- See [security review](docs/security-review.md) for limitations.
+
+## Troubleshooting
+
+- Missing `node`: install Node.js 18+ and restart the shell.
+- Missing or mismatched `origin`: use the exact HTTPS origin of every calendar URL, without a path or trailing slash.
+- Empty panel: verify collection URLs, app password, DAV paths and event windows; empty URL lists show nothing.
+- “Sync paused”: check connectivity, credentials and origin; previous events remain visible.
+- Settings hot-reload; editing `Service.qml` needs `omarchy restart shell`.
+
+## Credits and provenance
+
+Based on omarchy-hey-clock by IronsideXXVI (https://github.com/IronsideXXVI/omarchy-hey-clock), MIT licensed. This fork removes the HEY Calendar integration and replaces it with a CalDAV client.
+
+The manifest retains `omarchy.clonedFrom: omarchy.clock`. See [LICENSE](LICENSE).
 
 ## Development
 
-Quickshell may log "Local plugin changed" without re-evaluating an edited `Service.qml`. Run `omarchy restart shell` after changing it before diagnosing the running plugin.
+`BarWidget.qml` draws the bar clock; `Panel.qml` renders the popup; `Service.qml` polls; `EventsModel.js` groups events; `caldav-transport.js` manages transport/cache/credentials; `caldav.js` parses DAV; `ical.js` parses events. See [design](docs/design.md).
 
-## Tests
-
-```bash
-node --test tests/hey-model.test.js
+```sh
+node --test tests/*.test.js
 omarchy plugin validate .
+omarchy agent look plugin .
 ```

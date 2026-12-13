@@ -115,7 +115,7 @@ test('startup scavenger only removes aged matching directories', () => {
   const oldRuntime = process.env.XDG_RUNTIME_DIR
   try {
     process.env.XDG_RUNTIME_DIR = root
-    const aged = path.join(root, 'hey-clock-dav-ABC123'), fresh = path.join(root, 'hey-clock-dav-DEF456'), unrelated = path.join(root, 'hey-clock-dav-unrelated')
+    const aged = path.join(root, 'caldav-clock-dav-ABC123'), fresh = path.join(root, 'caldav-clock-dav-DEF456'), unrelated = path.join(root, 'caldav-clock-dav-unrelated')
     for (const d of [aged, fresh, unrelated]) fs.mkdirSync(d)
     const past = new Date(Date.now() - 700000)
     for (const d of [aged, unrelated]) fs.utimesSync(d, past, past)

@@ -3,17 +3,17 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 
-// Date/time label for the bar, and the host for the HEY-aware calendar popup.
+// Date/time label for the bar, and the host for the CalDAV-aware calendar popup.
 //
 // Left click reveals the calendar, right click walks the common label formats,
 // and middle click opens the timezone picker.
 BarWidget {
   id: root
-  moduleName: "ironsidexxvi.hey-clock"
+  moduleName: "offback.caldav-clock"
 
   property date displayDate: clock.date
   // Testing / preview hook passed straight through to Panel.qml so
-  // `omarchy agent look plugin` can preview circled dates without live HEY calls.
+  // `omarchy agent look plugin` can preview circled dates without live CalDAV calls.
   property var previewCircledDates: null
 
   readonly property string configuredFormat: vertical

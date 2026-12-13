@@ -34,6 +34,7 @@ test('case and default port match; different port and trailing dot do not', () =
   assert.deepEqual(result.errors.map(e => e.url), ['https://example.org:8443/dav/', 'https://example.org./dav/'])
 })
 
+// These private and loopback addresses are negative test data: no request may reach them.
 test('private and non-DNS origins are refused without requests; public host allowed', () => {
   for (const origin of ['https://127.1', 'https://10.1.2.3', 'https://172.16.0.1', 'https://192.168.1.1', 'https://169.254.1.1', 'https://0.0.0.0', 'https://[::1]', 'https://[::]', 'https://[fe80::1]', 'https://[fc00::1]', 'https://localhost', 'https://printer.local', 'https://host.internal', 'https://example.org.']) {
     let calls = 0

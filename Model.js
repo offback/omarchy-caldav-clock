@@ -55,7 +55,7 @@ function clockFormats(vertical) {
 }
 
 // The presets in a fixed order, plus the configured alternate and current
-// format when they are something else. The order must not depend on which
+// format for other values. The order must not depend on which
 // entry is current: cycling writes the result back to shell.json, and a ring
 // that reshuffled itself around the current value would bounce between two
 // entries instead of walking.

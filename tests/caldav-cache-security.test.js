@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const transport = require('../caldav-transport.js')
-const model = require('../HeyModel.js')
+const model = require('../EventsModel.js')
 const url = 'https://example.org/dav/calendar/'
 const opts = { caldavCalendarUrls: [url], from: '2026-12-01T00:00:00Z', to: '2026-12-31T00:00:00Z' }
 const auth = { origin: 'https://example.org', config: 'test' }
@@ -59,7 +59,7 @@ test('cache validation is atomic, including URL origin, event shape and window',
     assert.deepEqual(calls, ['PROPFIND', 'REPORT'])
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
-test('prototype-shaped event keys remain distinct in shared HEY merge', () => {
+test('prototype-shaped event keys remain distinct in shared event merge', () => {
   const events = [{ key: '__proto__', id: 'a', title: 'A', startsAt: '2026-12-13T00:00:00Z', startsMs: 0, dates: ['2026-12-13'] }, { key: 'constructor', id: 'b', title: 'B', startsAt: '2026-12-13T00:00:00Z', startsMs: 0, dates: ['2026-12-13'] }]
   const map = model.buildDateEventMap([events, events])
   assert.equal(Object.getPrototypeOf(map), null)

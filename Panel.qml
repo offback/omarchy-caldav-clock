@@ -3,14 +3,12 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
-import "HeyModel.js" as HeyModel
+import "EventsModel.js" as EventsModel
 
-// The HEY-aware clock calendar popup: Omarchy's month grid with ISO week
-// numbers, augmented with hand-drawn circles for dates that have circled
-// (`highlighted: true`) events on HEY Calendar.
+// Omarchy clock calendar popup with CalDAV event indicators.
 Panel {
   id: root
-  moduleName: "ironsidexxvi.hey-clock"
+  moduleName: "offback.caldav-clock"
   ipcTarget: "omarchy.clock"
   manageIpc: false
 
@@ -26,7 +24,7 @@ Panel {
     directory: Qt.resolvedUrl("i18n")
   }
 
-  // ---- Shared HEY service (one per shell across all monitors), with a
+  // ---- Shared CalDAV service (one per shell across all monitors), with a
   //      local fallback when instantiated standalone.
   readonly property var sharedService: bar && bar.shell && typeof bar.shell.serviceFor === "function"
     ? bar.shell.serviceFor(root.moduleName)
@@ -48,14 +46,14 @@ Panel {
     active: root.sharedService === null && root.previewCircledDates === null
   }
 
-  // ---- HEY display preferences from shell.json
+  // ---- Clock display preferences from shell.json
   readonly property string circleStyle: {
     var v = String(setting("circleStyle", "handdrawn"))
     return v === "ring" ? "ring" : "handdrawn"
   }
   readonly property string circleColorMode: {
     var v = String(setting("circleColor", "accent"))
-    return (v === "hey-red" || v === "calendar") ? v : "accent"
+    return (v === "calendar") ? v : "accent"
   }
   readonly property string openAction: {
     var v = String(setting("openAction", "app"))
@@ -66,15 +64,9 @@ Panel {
     ? previewCircledDates
     : (service ? service.eventsByDate : ({}))
 
-  readonly property string heyStatusNotice: {
-    if (previewCircledDates !== null || !service || !service.heyEnabled || !service.probed) return ""
-    if (!service.installed) return strings.t("hey.notInstalled")
-    if (!service.authenticated) return strings.t("hey.notSignedIn")
-    return ""
-  }
 
   readonly property string caldavStatusNotice: {
-    if (previewCircledDates !== null || !service || !service.caldavEnabled) return ""
+    if (previewCircledDates !== null || !service) return ""
     if (service.caldavError === "node-missing") return strings.t("caldav.nodeMissing")
     if (service.caldavError === "credential-origin-missing") return strings.t("caldav.originMissing")
     if (service.caldavError === "credential-origin-invalid") return strings.t("caldav.originInvalid")
@@ -138,20 +130,17 @@ Panel {
   }
 
   function circleColorFor(events) {
-    if (root.circleColorMode === "hey-red") return HeyModel.HEY_MARKER_RED
     if (root.circleColorMode === "calendar") {
-      var firstCircled = HeyModel.firstCircledEvent(events)
+      var firstCircled = EventsModel.firstCircledEvent(events)
       var firstColor = firstCircled && firstCircled.calendarColor ? firstCircled.calendarColor : ""
       if (/^#[0-9a-fA-F]{6}$/.test(firstColor)) return firstColor
-      if (firstColor) return HeyModel.heyCalendarHex(firstColor, String(Commons.Color.accent))
     }
     return Commons.Color.accent
   }
 
   function openDay(dateKey, events) {
     if (openAction === "none" || !service) return
-    if (service.heyEnabled) { service.openDayInHey(dateKey); return }
-    if (!service.caldavEnabled || !Array.isArray(events) || !events.length) return
+    if (!Array.isArray(events) || !events.length) return
     var template = String(setting("caldavDayUrlTemplate", ""))
     if (!/^https:\/\/[^\s@/#?]+\/[^\s]*\{date\}[^\s]*$/.test(template) || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return
     var url = template.replace("{date}", dateKey)
@@ -162,13 +151,13 @@ Panel {
   function tooltipForDay(events) {
     if (!Array.isArray(events) || events.length === 0) return ""
     var labels = {
-      allDay: strings.t("hey.allDay"),
-      untitled: strings.t("hey.untitled"),
+      allDay: strings.t("clock.allDay"),
+      untitled: strings.t("clock.untitled"),
       moreEvents: function(n) {
-        return strings.tn("hey.moreEvents", n).arg(Commons.I18n.formatNumber(n))
+        return strings.tn("clock.moreEvents", n).arg(Commons.I18n.formatNumber(n))
       }
     }
-    return HeyModel.formatDayTooltip(events, labels, function(ms) {
+    return EventsModel.formatDayTooltip(events, labels, function(ms) {
       return new Date(ms).toLocaleTimeString(root.labelLocale, Locale.ShortFormat)
     })
   }
@@ -595,7 +584,7 @@ Panel {
             }
           }
 
-          // ---- Month grid: week numbers + 7 day columns with HEY circled rings.
+          // ---- Month grid: week numbers + 7 day columns with circled event rings.
           Item {
             width: parent.width
             height: gridColumn.y + gridColumn.height
@@ -709,7 +698,7 @@ Panel {
 
                       readonly property var dayEvents: root.eventsFor(modelData.key)
                       readonly property bool hasEvents: dayEvents.length > 0
-                      readonly property bool isCircled: HeyModel.hasCircledEvent(dayEvents)
+                      readonly property bool isCircled: EventsModel.hasCircledEvent(dayEvents)
                       readonly property color ringColor: root.circleColorFor(dayEvents)
                       readonly property bool clickable: root.openAction !== "none"
 
@@ -737,7 +726,7 @@ Panel {
                       }
 
                       // Subtle dot beneath the numeral for days with regular
-                      // HEY events; hidden on circled days so the X-circle stays clean.
+                      // Other events; hidden on circled days so the X-circle stays clean.
                       Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
@@ -861,24 +850,6 @@ Panel {
             }
           }
 
-          // ---- Subtle setup notice only when HEY CLI is missing or logged out.
-          Item {
-            visible: root.heyStatusNotice !== ""
-            width: parent.width
-            height: visible ? statusNoticeText.implicitHeight + Style.space(4) : 0
-
-            PlainText {
-              id: statusNoticeText
-              anchors.horizontalCenter: parent.horizontalCenter
-              width: gridColumn.width
-              horizontalAlignment: Text.AlignHCenter
-              wrapMode: Text.WordWrap
-              text: root.heyStatusNotice
-              color: Qt.darker(root.contentForeground, 1.65)
-              font.family: root.contentFontFamily
-              font.pixelSize: Style.font.caption
-            }
-          }
           Item {
             visible: root.caldavStatusNotice !== ""
             width: parent.width

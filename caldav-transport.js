@@ -11,7 +11,7 @@ const dav = require('./caldav.js')
 const ical = require('./ical.js')
 const MAX = 2 * 1024 * 1024
 const CACHE_MAX = 4 * 1024 * 1024
-const cachePath = () => path.join(os.homedir(), '.cache/omarchy-hey-clock/caldav-snapshots.json')
+const cachePath = () => path.join(os.homedir(), '.cache/omarchy-caldav-clock/caldav-snapshots.json')
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const exact = (value, fields) => record(value) && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field))
 function dateKey(value) {
@@ -95,7 +95,7 @@ function originKey(url) {
   return `${u.protocol}//${u.hostname.toLowerCase()}:${u.port || '443'}`
 }
 function pinnedOrigin(value) {
-  if (value === undefined) throw failure('credential-origin-missing', 'Add "origin":"https://cloud.example.com" to ~/.config/omarchy/omarchy-hey-clock/caldav.json')
+  if (value === undefined) throw failure('credential-origin-missing', 'Add "origin" to ~/.config/omarchy/omarchy-caldav-clock/caldav.json (for example "https://cloud.example.com")')
   if (typeof value === 'string' && value.endsWith('/') && !value.endsWith('//')) value = value.slice(0, -1)
   if (typeof value !== 'string' || !/^https:\/\/[^/?#]+$/i.test(value)) throw failure('credential-origin-invalid', 'Invalid credential origin: use an HTTPS host with no path, query, fragment or userinfo')
   let u
@@ -141,8 +141,8 @@ function readCredentials(file) {
   if (typeof password !== 'string' || !password || /[\x00-\x1f]/.test(password)) throw Error('Invalid password')
   return { origin, config: dav.curlConfig(data.username, password) }
 }
-const tempPrefix = 'hey-clock-dav-'
-const tempName = /^hey-clock-dav-[A-Za-z0-9]{6}$/
+const tempPrefix = 'caldav-clock-dav-'
+const tempName = /^caldav-clock-dav-[A-Za-z0-9]{6}$/
 const tempRoots = () => [...new Set([process.env.XDG_RUNTIME_DIR, os.tmpdir()].filter(Boolean))]
 function scavenge() {
   for (const root of tempRoots()) {
@@ -205,7 +205,7 @@ function run(options, dependencies) {
   const body = dav.reportBody(from, to)
   let credentials
   try {
-    credentials = dependencies && dependencies.credentials !== undefined ? { origin: pinnedOrigin(dependencies.credentials.origin), config: dependencies.credentials.config } : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-hey-clock/caldav.json'))
+    credentials = dependencies && dependencies.credentials !== undefined ? { origin: pinnedOrigin(dependencies.credentials.origin), config: dependencies.credentials.config } : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-caldav-clock/caldav.json'))
   } catch (e) {
     if (e.code) return { ok: false, code: e.code, error: e.message, events: [], errors: [] }
     throw e

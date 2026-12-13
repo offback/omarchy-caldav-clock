@@ -2,7 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 
-// Draws a HEY-style pen circle (or crisp geometric ring) tightly around a
+// Draws a hand-drawn pen circle (or crisp geometric ring) tightly around a
 // day numeral inside the 52x34 calendar cell, leaving room for Today's outer
 // rectangular hairline border so both states coexist cleanly.
 Item {

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "ironsidexxvi.hey-clock",
-  "name": "HEY Clock",
+  "id": "offback.caldav-clock",
+  "name": "CalDAV Clock",
   "version": "1.0.0",
-  "author": "IronsideXXVI",
+  "author": "offback",
   "license": "MIT",
-  "description": "Omarchy clock and calendar popup that circles dates with circled events on your HEY Calendar",
+  "description": "An Omarchy clock whose calendar popup shows your CalDAV calendars.",
   "kinds": [
     "service",
     "bar-widget"
@@ -18,14 +18,13 @@
     "clonedFrom": "omarchy.clock"
   },
   "barWidget": {
-    "displayName": "HEY Clock",
-    "description": "Date/time label with a calendar popup that circles dates from your HEY Calendar",
+    "displayName": "CalDAV Clock",
+    "description": "Clock and calendar popup showing your CalDAV calendars",
     "category": "Time",
     "aliases": [
       "clock",
       "calendar",
-      "hey-clock",
-      "hey-calendar"
+      "caldav-clock"
     ],
     "allowMultiple": false,
     "defaultSection": "center",
@@ -33,12 +32,13 @@
       "circleStyle": "handdrawn",
       "circleColor": "accent",
       "openAction": "app",
-      "liveUpdates": true,
-      "sources": ["hey"],
       "caldavCalendarUrls": [],
       "caldavCircledCategories": [],
       "caldavCircledCalendars": [],
-      "caldavDayUrlTemplate": ""
+      "caldavDayUrlTemplate": "",
+      "weekStartDay": null,
+      "birthYear": 0,
+      "lifeExpectancy": 0
     },
     "schema": [
       {
@@ -50,7 +50,7 @@
           "ring"
         ],
         "defaultValue": "handdrawn",
-        "description": "Draw a hand-drawn HEY pen loop or a crisp geometric ring around circled dates."
+        "description": "Draw a hand-drawn loop or a geometric ring around selected dates."
       },
       {
         "key": "circleColor",
@@ -58,11 +58,10 @@
         "label": "Circle color",
         "options": [
           "accent",
-          "hey-red",
           "calendar"
         ],
         "defaultValue": "accent",
-        "description": "Color circles with your Omarchy theme accent, HEY marker red, or the event's HEY calendar color."
+        "description": "Use the theme accent or the calendar color (accent fallback)."
       },
       {
         "key": "openAction",
@@ -74,20 +73,36 @@
           "none"
         ],
         "defaultValue": "app",
-        "description": "Open any clicked date in the HEY web app, default browser, or keep the calendar read-only."
+        "description": "Open the configured day URL in a web app or browser, or disable click-through."
       },
       {
-        "key": "liveUpdates",
-        "type": "boolean",
-        "label": "Live HEY sync",
-        "defaultValue": true,
-        "description": "Stay connected to HEY via hey watch so circled dates update automatically."
+        "key": "caldavCalendarUrls",
+        "type": "array",
+        "label": "CalDAV calendars",
+        "defaultValue": [],
+        "description": "Explicit HTTPS calendar collection URLs (not discovery endpoints)."
       },
-      { "key": "sources", "type": "array", "label": "Calendar providers", "defaultValue": ["hey"], "description": "Use hey, caldav, or both. Credentials are never stored here." },
-      { "key": "caldavCalendarUrls", "type": "array", "label": "CalDAV calendars", "defaultValue": [], "description": "Explicit HTTPS calendar collection URLs (not discovery endpoints)." },
-      { "key": "caldavCircledCategories", "type": "array", "label": "Circled categories", "defaultValue": [], "description": "Circle events with these exact iCalendar categories." },
-      { "key": "caldavCircledCalendars", "type": "array", "label": "Circled calendars", "defaultValue": [], "description": "Circle every event from these HTTPS calendar collection URLs." },
-      { "key": "caldavDayUrlTemplate", "type": "string", "label": "CalDAV day URL", "defaultValue": "", "description": "Optional HTTPS URL with {date} placeholder for opening a CalDAV day." }
+      {
+        "key": "caldavCircledCategories",
+        "type": "array",
+        "label": "Circled categories",
+        "defaultValue": [],
+        "description": "Circle events with these exact iCalendar categories."
+      },
+      {
+        "key": "caldavCircledCalendars",
+        "type": "array",
+        "label": "Circled calendars",
+        "defaultValue": [],
+        "description": "Circle every event from these HTTPS calendar collection URLs."
+      },
+      {
+        "key": "caldavDayUrlTemplate",
+        "type": "string",
+        "label": "CalDAV day URL",
+        "defaultValue": "",
+        "description": "Optional HTTPS URL with {date} placeholder for opening a CalDAV day."
+      }
     ]
   }
 }

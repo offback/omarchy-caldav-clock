@@ -3,12 +3,12 @@
 const assert = require("node:assert/strict")
 const test = require("node:test")
 const ClockModel = require("../Model.js")
-const HeyModel = require("../HeyModel.js")
+const EventsModel = require("../EventsModel.js")
 
 test("weekAnchorsForGrid covers every cell in a 6-row grid for both Sunday and Monday starts", () => {
   for (const weekStart of [0, 1, 6]) {
     const grid = ClockModel.monthGrid(2026, 11, weekStart, "2026-12-13")
-    const anchors = HeyModel.weekAnchorsForGrid(grid)
+    const anchors = EventsModel.weekAnchorsForGrid(grid)
     assert.equal(anchors.length, 7)
 
     const flat = grid.flatMap(w => w.days.map(d => d.key))
@@ -24,44 +24,6 @@ test("weekAnchorsForGrid covers every cell in a 6-row grid for both Sunday and M
   }
 })
 
-test("parseWeekEvents keeps both regular and circled events with circled flag", () => {
-  const payload = JSON.stringify({
-    ok: true,
-    data: [
-      {
-        id: 1,
-        title: "Normal meeting",
-        starts_at: "2026-12-14T15:00:00Z",
-        ends_at: "2026-12-14T16:00:00Z",
-        calendar: { name: "Work", color: "blue" }
-      },
-      {
-        id: 2,
-        title: "Product launch review",
-        starts_at: "2026-12-15T20:00:00Z",
-        ends_at: "2026-12-15T20:30:00Z",
-        highlighted: true,
-        calendar: { name: "alex@example.com", color: "gold" }
-      }
-    ]
-  })
-
-  const res = HeyModel.parseWeekEvents(payload, {
-    toLocalDateKey: d => d.toISOString().slice(0, 10),
-    isLocalMidnight: d => d.getUTCHours() === 0 && d.getUTCMinutes() === 0
-  })
-
-  assert.equal(res.ok, true)
-  assert.equal(res.events.length, 2)
-  assert.equal(res.events[0].title, "Normal meeting")
-  assert.equal(res.events[0].circled, false)
-  assert.deepEqual(res.events[0].dates, ["2026-12-14"])
-
-  assert.equal(res.events[1].title, "Product launch review")
-  assert.equal(res.events[1].circled, true)
-  assert.equal(res.events[1].calendarColor, "gold")
-  assert.deepEqual(res.events[1].dates, ["2026-12-15"])
-})
 
 test("eventDateKeys handles negative UTC offset evening events without shifting to next day", () => {
   const cstOffsetMs = -6 * 3600 * 1000
@@ -71,7 +33,7 @@ test("eventDateKeys handles negative UTC offset evening events without shifting 
     return shifted.getUTCHours() === 0 && shifted.getUTCMinutes() === 0 && shifted.getUTCSeconds() === 0
   }
 
-  const dates = HeyModel.eventDateKeys(
+  const dates = EventsModel.eventDateKeys(
     {
       starts_at: "2026-12-16T02:00:00Z",
       ends_at: "2026-12-16T03:00:00Z",
@@ -81,7 +43,7 @@ test("eventDateKeys handles negative UTC offset evening events without shifting 
   )
   assert.deepEqual(dates, ["2026-12-15"])
 
-  const midnightEnd = HeyModel.eventDateKeys(
+  const midnightEnd = EventsModel.eventDateKeys(
     {
       starts_at: "2026-12-16T04:00:00Z",
       ends_at: "2026-12-16T06:00:00Z",
@@ -92,9 +54,9 @@ test("eventDateKeys handles negative UTC offset evening events without shifting 
   assert.deepEqual(midnightEnd, ["2026-12-15"])
 })
 
-test("eventDateKeys handles single-day and multi-day inclusive HEY all-day events without TZ shift", () => {
+test("eventDateKeys handles single-day and multi-day inclusive all-day events without TZ shift", () => {
   assert.deepEqual(
-    HeyModel.eventDateKeys({
+    EventsModel.eventDateKeys({
       all_day: true,
       starts_at: "2026-12-31T00:00:00Z",
       ends_at: "2026-12-31T00:00:00Z"
@@ -103,7 +65,7 @@ test("eventDateKeys handles single-day and multi-day inclusive HEY all-day event
   )
 
   assert.deepEqual(
-    HeyModel.eventDateKeys({
+    EventsModel.eventDateKeys({
       all_day: true,
       starts_at: "2026-12-24T00:00:00Z",
       ends_at: "2026-12-26T00:00:00Z"
@@ -112,7 +74,7 @@ test("eventDateKeys handles single-day and multi-day inclusive HEY all-day event
   )
 
   assert.deepEqual(
-    HeyModel.eventDateKeys({
+    EventsModel.eventDateKeys({
       all_day: true,
       starts_at: "2026-12-24T00:00:00Z",
       ends_at: "2026-12-26T23:59:59Z"
@@ -150,7 +112,7 @@ test("buildDateEventMap deduplicates overlapping weeks and sorts circled, then a
     dates: ["2026-12-15"]
   }
 
-  const map = HeyModel.buildDateEventMap([
+  const map = EventsModel.buildDateEventMap([
     [evRegularTimed, evCircledTimed],
     [evRegularTimed, evRegularAllDay]
   ])
@@ -158,8 +120,8 @@ test("buildDateEventMap deduplicates overlapping weeks and sorts circled, then a
   assert.equal(map["2026-12-15"][0].title, "Keynote")
   assert.equal(map["2026-12-15"][1].title, "Team offsite")
   assert.equal(map["2026-12-15"][2].title, "Morning standup")
-  assert.equal(HeyModel.hasCircledEvent(map["2026-12-15"]), true)
-  assert.equal(HeyModel.firstCircledEvent(map["2026-12-15"]).title, "Keynote")
+  assert.equal(EventsModel.hasCircledEvent(map["2026-12-15"]), true)
+  assert.equal(EventsModel.firstCircledEvent(map["2026-12-15"]).title, "Keynote")
 })
 
 test("formatDayTooltip marks circled events, neutralizes markup, and caps overflow", () => {
@@ -173,7 +135,7 @@ test("formatDayTooltip marks circled events, neutralizes markup, and caps overfl
     { title: "Event 7", circled: false, allDay: true, startsMs: 0 }
   ]
 
-  const tip = HeyModel.formatDayTooltip(
+  const tip = EventsModel.formatDayTooltip(
     events,
     { allDay: "All day", moreEvents: n => `+${n} more events` },
     () => "2:00 PM"
@@ -186,24 +148,11 @@ test("formatDayTooltip marks circled events, neutralizes markup, and caps overfl
   assert.ok(tip.includes("+1 more events"))
 })
 
-test("parseWatchLine classifies calendar changes vs ready/disconnected/mail", () => {
-  assert.equal(HeyModel.parseWatchLine('{"change":"ready"}').isReady, true)
-  assert.equal(HeyModel.parseWatchLine('{"change":"disconnected"}').isDisconnected, true)
-  assert.equal(HeyModel.parseWatchLine('{"change":"recording_updated"}').isCalendarChange, true)
-  assert.equal(HeyModel.parseWatchLine('{"change":"calendar_resync"}').isCalendarChange, true)
-  assert.equal(HeyModel.parseWatchLine('{"change":"added"}').isCalendarChange, false)
-  assert.equal(HeyModel.parseWatchLine("not json"), null)
-})
 
-test("dayUrl rejects non-date keys", () => {
-  assert.equal(HeyModel.dayUrl("2026-12-15"), "https://app.hey.com/calendar/days/2026-12-15")
-  assert.equal(HeyModel.dayUrl("2026-12-15; rm -rf /"), "")
-  assert.equal(HeyModel.dayUrl("../etc/passwd"), "")
-})
 
 test("pruneWeekCache keeps cache size bounded", () => {
   const cache = { a: [], b: [], c: [], d: [] }
-  const nextOrder = HeyModel.pruneWeekCache(cache, ["a", "b", "c", "d"], 2)
+  const nextOrder = EventsModel.pruneWeekCache(cache, ["a", "b", "c", "d"], 2)
   assert.deepEqual(nextOrder, ["c", "d"])
   assert.deepEqual(Object.keys(cache).sort(), ["c", "d"])
 })

@@ -1,21 +1,15 @@
 {
-  "hey.allDay": "All day",
-  "hey.circled": "Circled on HEY Calendar",
-  "hey.clickToOpen": "Click to open in HEY Calendar",
-  "hey.moreEvents": {
+  "clock.allDay": "All day",
+  "clock.moreEvents": {
     "one": "+%1 more event",
     "other": "+%1 more events"
   },
-  "hey.notInstalled": "Install the HEY CLI to circle HEY Calendar dates",
-  "hey.notSignedIn": "Run \"hey auth login\" to sync HEY Calendar circles",
-  "hey.syncError": "HEY Calendar sync paused",
-  "hey.untitled": "Untitled event",
-  "hey.refresh": "Refresh HEY Calendar circles",
+  "clock.untitled": "Untitled event",
   "caldav.setup": "Configure CalDAV calendars and a private 0600 caldav.json credential file",
   "caldav.originMismatch": "A configured calendar URL is on a different server than the credential; it was not contacted",
   "caldav.error": "CalDAV sync paused; previous events retained",
   "caldav.nodeMissing": "CalDAV needs Node.js",
-  "caldav.originMissing": "Add \"origin\":\"https://cloud.example.com\" to ~/.config/omarchy/omarchy-hey-clock/caldav.json to resume CalDAV sync",
+  "caldav.originMissing": "Add \"origin\":\"https://cloud.example.com\" to ~/.config/omarchy/omarchy-caldav-clock/caldav.json to resume sync",
   "caldav.originInvalid": "CalDAV credential origin must be an HTTPS host with no path or credentials",
   "caldav.originNotAllowed": "CalDAV credential origin is not a public destination",
   "caldav.passwordCommandInvalid": "CalDAV passwordCommand needs a trusted absolute executable path"
