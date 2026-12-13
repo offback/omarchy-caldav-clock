@@ -3,6 +3,19 @@ const assert = require('node:assert/strict')
 const dav = require('../caldav.js')
 const fs = require('node:fs')
 const path = require('node:path')
+const { performance } = require('node:perf_hooks')
+test('unclosed response openers below the HTTP cap fail within a CPU budget', () => {
+  const unit = '<d:response><d:propstat><d:prop>'
+  const n = Math.floor((1990000 - 40) / unit.length)
+  const xml = '<d:multistatus>' + unit.repeat(n) + '</d:multistatus>'
+  assert.equal(xml.length, 1989983)
+  const start = performance.now()
+  const parsed = dav.parseMultistatus(xml)
+  const elapsed = performance.now() - start
+  assert.equal(parsed.ok, false)
+  assert.deepEqual(parsed.entries, [])
+  assert.ok(elapsed < 250, `adversarial parse took ${elapsed.toFixed(1)} ms`)
+})
 test('REPORT is balanced XML with namespaces and exact window', () => {
   const body = dav.reportBody('2026-01-01T00:00:00Z', '2026-01-08T00:00:00Z')
   for (const ns of ['xmlns:d="DAV:"', 'xmlns:c="urn:ietf:params:xml:ns:caldav"', '<?xml version="1.0"']) assert.ok(body.includes(ns))

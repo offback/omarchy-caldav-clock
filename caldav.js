@@ -9,10 +9,17 @@ function parseMultistatus(xml) {
   if (typeof xml !== 'string' || xml.length > MAX_XML_BYTES || /<!DOCTYPE|<!ENTITY/i.test(xml)) return { ok: false, error: 'Invalid or oversized XML', entries: [] }
   if (/^\s*(?:<\?xml\s[^<>]*\?>\s*)?<(?:[\w.-]+:)?multistatus\b[^<>]*\/\s*>\s*$/i.test(xml)) return { ok: true, error: '', entries: [] }
   if (!/<(?:\w+:)?multistatus\b/i.test(xml) || !/<\/(?:\w+:)?multistatus\s*>/i.test(xml)) return { ok: false, error: 'Not a DAV multistatus', entries: [] }
-  var entries = [], re = /<(?:[\w.-]+:)?response\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?response\s*>/gi, m
-  while ((m = re.exec(xml))) {
+  // Scan forward once: a missing closing response must not retry every opener.
+  var entries = [], opener = /<(?:[\w.-]+:)?response\b[^>]*>/gi, closer = /<\/(?:[\w.-]+:)?response\s*>/gi, m, end
+  while ((m = opener.exec(xml))) {
+    closer.lastIndex = opener.lastIndex
+    end = closer.exec(xml)
+    if (!end) return { ok: false, error: 'Malformed DAV response', entries: [] }
+    var start = opener.lastIndex, next = opener.exec(xml)
+    if (next && next.index < end.index) return { ok: false, error: 'Malformed DAV response', entries: [] }
+    var part = xml.slice(start, end.index), success = /<(?:[\w.-]+:)?status\s*>\s*HTTP\/\S+\s+2\d\d\b/i.test(part)
+    opener.lastIndex = closer.lastIndex
     if (entries.length >= 500) return { ok: false, error: 'Response cap exceeded', entries: [] }
-    var part = m[1], success = /<(?:[\w.-]+:)?status\s*>\s*HTTP\/\S+\s+2\d\d\b/i.test(part)
     if (/<(?:[\w.-]+:)?propstat\b/i.test(part) && !/<(?:[\w.-]+:)?propstat\b[\s\S]*?<(?:[\w.-]+:)?status\s*>\s*HTTP\/\S+\s+2\d\d\b/i.test(part)) continue
     if (!success && /<(?:[\w.-]+:)?status\s*>/i.test(part)) continue
     var href = extract(part, 'href'); if (!href) continue
