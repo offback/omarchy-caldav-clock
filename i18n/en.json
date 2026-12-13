@@ -12,5 +12,6 @@
   "hey.untitled": "Untitled event",
   "hey.refresh": "Refresh HEY Calendar circles",
   "caldav.setup": "Configure CalDAV calendars and a private 0600 caldav.json credential file",
-  "caldav.error": "CalDAV sync paused; previous events retained"
+  "caldav.error": "CalDAV sync paused; previous events retained",
+  "caldav.nodeMissing": "CalDAV needs Node.js"
 }

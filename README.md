@@ -53,7 +53,7 @@ Configured in `~/.config/omarchy/shell.json` under the `ironsidexxvi.hey-clock` 
 | `caldavCircledCalendars` | Calendar collection URLs | `[]` | Circle every event in these calendars |
 | `caldavDayUrlTemplate` | HTTPS URL containing `{date}` | `""` | Optional date click target when HEY is disabled |
 
-CalDAV requires Node.js and curl. Put credentials **only** in `~/.config/omarchy/omarchy-hey-clock/caldav.json`, mode `0600` (and keep its directory private). Example: `{"username":"alice","password":"app-password"}` or `{"username":"alice","passwordCommand":["secret-tool","lookup","service","caldav"]}`. The command must print the password on stdout; never put a password in its arguments. Do not put credentials in shell settings. The worker creates 0600 temporary curl config/body files and removes them after each request. Polling runs every 15 minutes; unchanged ctags reuse the current window's snapshot. Events remain visible if a refresh fails.
+CalDAV requires Node.js 18 or newer and curl. Put credentials **only** in `~/.config/omarchy/omarchy-hey-clock/caldav.json`, mode `0600` (and keep its directory private). Example: `{"username":"alice","password":"app-password"}` or `{"username":"alice","passwordCommand":["secret-tool","lookup","service","caldav"]}`. The command must print the password on stdout; never put a password in its arguments. Do not put credentials in shell settings. The worker creates 0600 temporary curl config/body files and removes them after each request. Polling runs every 15 minutes; unchanged ctags reuse a bounded 0600 snapshot at `~/.cache/omarchy-hey-clock/caldav-snapshots.json` for the same window and settings. Events remain visible if a refresh fails.
 
 ## Keyboard Shortcuts (Calendar Open)
 

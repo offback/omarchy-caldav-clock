@@ -8,6 +8,39 @@ const { spawnSync } = require('node:child_process')
 const dav = require('./caldav.js')
 const ical = require('./ical.js')
 const MAX = 2 * 1024 * 1024
+const CACHE_MAX = 4 * 1024 * 1024
+const cachePath = () => path.join(os.homedir(), '.cache/omarchy-hey-clock/caldav-snapshots.json')
+function readCache(file = cachePath()) {
+  try {
+    const stat = fs.lstatSync(file)
+    if (!stat.isFile() || (stat.mode & 0o077) || stat.size > CACHE_MAX) return {}
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (_) { return {} }
+}
+function writeCache(value, file = cachePath()) {
+  const data = JSON.stringify(value)
+  if (Buffer.byteLength(data) > CACHE_MAX) return
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  const temp = path.join(path.dirname(file), '.caldav-' + process.pid + '-' + Math.random().toString(36).slice(2))
+  try {
+    fs.writeFileSync(temp, data, { mode: 0o600, flag: 'wx' })
+    fs.renameSync(temp, file)
+  } finally { try { fs.unlinkSync(temp) } catch (_) {} }
+}
+function intlOffset(zone, civil) {
+  if (typeof Intl === 'undefined' || !Intl.DateTimeFormat) return null
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+    const naive = Date.UTC(+civil.slice(0, 4), +civil.slice(4, 6) - 1, +civil.slice(6, 8), +civil.slice(9, 11), +civil.slice(11, 13), +civil.slice(13, 15))
+    function offset(instant) {
+      const p = Object.fromEntries(formatter.formatToParts(new Date(instant)).map(x => [x.type, x.value]))
+      return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - instant
+    }
+    let result = offset(naive)
+    result = offset(naive - result)
+    return result
+  } catch (_) { return null }
+}
 function validUrl(value) {
   const u = new URL(value)
   if (u.protocol !== 'https:' || u.username || u.password || u.hash || u.search || !/^\/[\w%./~-]+$/.test(u.pathname)) throw Error('Invalid CalDAV URL')
@@ -64,10 +97,14 @@ function run(options, dependencies) {
   const config = dependencies && dependencies.config !== undefined ? dependencies.config : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-hey-clock/caldav.json'))
   const categories = Array.isArray(options.caldavCircledCategories) ? options.caldavCircledCategories.filter(x => typeof x === 'string' && x.length < 100).slice(0, 32) : []
   const circled = Array.isArray(options.caldavCircledCalendars) ? options.caldavCircledCalendars.map(validUrl) : []
-  const all = [], tags = {}, errors = [], previous = options.previous || {}, snapshots = options.snapshots || {}
+  const key = JSON.stringify([from, to, calendars, categories, circled])
+  const cache = options.resetCache ? {} : readCache(dependencies && dependencies.cacheFile)
+  const previous = cache.key === key ? cache.tags || {} : {}
+  const snapshots = cache.key === key ? cache.snapshots || {} : {}
+  const all = [], tags = {}, errors = []
   for (const url of calendars) {
     try {
-    const listing = fetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"><d:prop><d:displayname/><cs:getctag/><c:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config)
+    const listing = fetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config)
     const metadata = listing.find(e => safeHref(url, e.href) === url)
     if (!metadata || !metadata.supportsEvents) continue
     const tag = metadata.ctag || ''
@@ -78,7 +115,7 @@ function run(options, dependencies) {
     for (const entry of entries) {
       safeHref(url, entry.href)
       if (!entry.calendarData) continue
-      const parsed = ical.parse(entry.calendarData, { from, to, systemZone: systemZone(), zoneOffsets: options.zoneOffsets || {}, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled })
+      const parsed = ical.parse(entry.calendarData, { from, to, systemZone: systemZone(), resolveZoneOffset: intlOffset, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled })
       if (!parsed.ok) throw Error('Invalid calendar event data: ' + parsed.error)
       events.push(...parsed.events)
       if (events.length > 500) throw Error('Event cap exceeded')
@@ -91,7 +128,8 @@ function run(options, dependencies) {
       if (previous[url]) tags[url] = previous[url]
     }
   }
-  return { events: all, tags, snapshots, errors }
+  try { writeCache({ key, tags, snapshots }, dependencies && dependencies.cacheFile) } catch (_) { /* cache is optional */ }
+  return { events: all, errors }
 }
 if (require.main === module) {
   try {
@@ -104,4 +142,4 @@ if (require.main === module) {
     process.exitCode = 1
   }
 }
-module.exports = { run, validUrl, safeHref, readCredentials, request }
+module.exports = { run, validUrl, safeHref, readCredentials, request, readCache, writeCache, intlOffset }

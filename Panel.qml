@@ -75,6 +75,7 @@ Panel {
 
   readonly property string caldavStatusNotice: {
     if (previewCircledDates !== null || !service || !service.caldavEnabled) return ""
+    if (service.caldavError === "node-missing") return strings.t("caldav.nodeMissing")
     if (service.caldavError) return strings.t("caldav.error")
     if (!service.caldavReady && !service.caldavLoading) return strings.t("caldav.setup")
     return ""

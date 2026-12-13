@@ -20,9 +20,54 @@ function props(block) {
   return out
 }
 function first(p, name) { return p[name] && p[name][0] }
-// Offsets are milliseconds east of UTC, keyed by TZID and optionally civil date.
-// Without an explicit mapping an unknown TZID is retained and flagged, never guessed.
+// VTIMEZONE observances win over host timezone data. Transitions are local civil times.
+function zoneOffset(value) {
+  var m = /^([+-])(\d{2})(\d{2})(\d{2})?$/.exec(value || '')
+  if (!m || +m[2] > 23 || +m[3] > 59 || +m[4] > 59) throw Error('Invalid timezone offset')
+  return (m[1] === '-' ? -1 : 1) * (+m[2] * 3600000 + +m[3] * 60000 + +(m[4] || 0) * 1000)
+}
+function timezoneOffsets(raw) {
+  var zones = {}, current = null, obs = null
+  lines(raw).forEach(function (line) {
+    if (line === 'BEGIN:VTIMEZONE') { current = { parts: [] }; return }
+    if (line === 'END:VTIMEZONE') { if (current && current.id) zones[current.id] = current.parts; current = null; return }
+    if (!current) return
+    if (line === 'BEGIN:STANDARD' || line === 'BEGIN:DAYLIGHT') { obs = []; return }
+    if (line === 'END:STANDARD' || line === 'END:DAYLIGHT') { if (obs) current.parts.push(props(obs)); obs = null; return }
+    if (obs) obs.push(line)
+    else if (line.slice(0, 5) === 'TZID:') current.id = line.slice(5)
+  })
+  return zones
+}
 function offsetFor(zone, civil, opts) {
+  var parts = opts.timezones && opts.timezones[zone]
+  if (parts && parts.length) {
+    var target = civilMs(civil.length > 8 ? civil : civil + 'T120000'), transitions = []
+    parts.forEach(function (part) {
+      var start = first(part, 'DTSTART'), to = first(part, 'TZOFFSETTO'), from = first(part, 'TZOFFSETFROM')
+      if (!start || !to || !from) return
+      var after = zoneOffset(to.value), before = zoneOffset(from.value), rule = first(part, 'RRULE')
+      if (rule) {
+        var parsed = parseRule(rule.value)
+        if (parsed.FREQ !== 'YEARLY') throw Error('Unsupported timezone recurrence')
+        for (var y = +civil.slice(0, 4) - 2; y <= +civil.slice(0, 4) + 1; y++) {
+          for (var day = Date.UTC(y, 0, 1); day < Date.UTC(y + 1, 0, 1); day += 86400000) {
+            var candidate = day + (civilMs(start.value) % 86400000)
+            if (matches(candidate, civilMs(start.value), parsed) && candidate >= civilMs(start.value)) transitions.push({ at: candidate, before: before, after: after })
+          }
+        }
+      } else transitions.push({ at: civilMs(start.value), before: before, after: after })
+    })
+    transitions.sort(function (a, b) { return a.at - b.at })
+    var chosen = null
+    for (var i = 0; i < transitions.length; i++) if (transitions[i].at <= target) chosen = transitions[i]
+    if (chosen) return chosen.after
+    if (transitions.length) return transitions[0].before
+  }
+  if (typeof opts.resolveZoneOffset === 'function') {
+    var resolved = opts.resolveZoneOffset(zone, civil)
+    if (typeof resolved === 'number' && isFinite(resolved) && Math.abs(resolved) <= 86400000) return resolved
+  }
   var entry = opts.zoneOffsets && opts.zoneOffsets[zone]
   if (entry && typeof entry === 'object') {
     if (typeof entry.transition === 'string' && typeof entry.before === 'number' && typeof entry.after === 'number') entry = civil < entry.transition.replace(/[-:]/g, '') ? entry.before : entry.after
@@ -47,11 +92,11 @@ function date(prop, opts) {
   var ms = naive
   var unknownZone = false
   if (!allDay && !m[7]) {
-    if (!zone || zone === opts.systemZone) ms = new Date(y, mo - 1, d, h, mi, s).getTime()
+    if (!zone) ms = new Date(y, mo - 1, d, h, mi, s).getTime()
     else {
-      var offset = offsetFor(zone, v.slice(0, 8), opts)
-      if (offset === null) { unknownZone = true; ms = new Date(y, mo - 1, d, h, mi, s).getTime() }
-      else ms = naive - offset
+      var offset = offsetFor(zone, v, opts)
+      if (offset === null) { unknownZone = zone !== opts.systemZone; ms = new Date(y, mo - 1, d, h, mi, s).getTime() }
+      else { ms = naive - offset; unknownZone = !opts.timezones[zone] && zone !== opts.systemZone }
     }
   }
   return { ms: ms, allDay: allDay, civil: v.slice(0, 8) + (m[4] ? 'T' + m[4] + m[5] + m[6] : 'T000000'), zone: zone || '', utc: !!m[7], unknownZone: unknownZone, raw: v }
@@ -129,6 +174,7 @@ function parse(raw, opts) {
   opts = opts || {}
   if (typeof raw !== 'string' || raw.length > MAX_BYTES) return fail('Invalid or oversized calendar')
   try {
+    opts = Object.assign({}, opts, { timezones: timezoneOffsets(raw) })
     var blocks = [], block = null, insideZone = false
     lines(raw).forEach(function (line) {
       if (line === 'BEGIN:VTIMEZONE') { insideZone = true; return }

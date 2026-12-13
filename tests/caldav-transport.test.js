@@ -8,19 +8,51 @@ const url = 'https://example.org/dav/calendar/'
 const opts = { caldavCalendarUrls: [url], from: '2026-12-01T00:00:00Z', to: '2026-12-31T00:00:00Z', caldavCircledCategories: ['Important'] }
 test('PROPFIND ctag and REPORT parse events; unchanged ctag skips REPORT', () => {
   const calls = []
-  const request = (target, method) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-snapshot-test-'))
+  const cacheFile = path.join(dir, 'snapshot.json')
+  const request = (target, method, body) => {
+    if (method === 'PROPFIND') {
+      assert.match(body, /xmlns:a="http:\/\/apple.com\/ns\/ical\/"/)
+      assert.match(body, /<a:calendar-color\/>/)
+      assert.doesNotMatch(body, /<c:calendar-color\/>/)
+    }
     calls.push(method)
     return method === 'PROPFIND' ? [{ href: '/dav/calendar/', ctag: 'v1', supportsEvents: true, displayName: 'Home', calendarColor: '#aabbcc' }] : [{ href: '/dav/calendar/one.ics', calendarData: 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:one\nDTSTART;VALUE=DATE:20261213\nSUMMARY:Test\nCATEGORIES:Important\nEND:VEVENT\nEND:VCALENDAR' }]
   }
-  const first = transport.run(opts, { config: 'user = "test:secret"', request })
-  assert.deepEqual(calls, ['PROPFIND', 'REPORT'])
-  assert.equal(first.events[0].circled, true)
-  assert.equal(first.events[0].calendarColor, '#aabbcc')
-  calls.length = 0
-  const again = transport.run({ ...opts, previous: first.tags, snapshots: first.snapshots }, { config: 'x', request })
-  assert.deepEqual(calls, ['PROPFIND'])
-  assert.deepEqual(again.events, first.events)
+  try {
+    const first = transport.run(opts, { config: 'x', request, cacheFile })
+    assert.deepEqual(calls, ['PROPFIND', 'REPORT'])
+    assert.equal(first.events[0].circled, true)
+    assert.equal(first.events[0].calendarColor, '#aabbcc')
+    assert.equal(fs.statSync(cacheFile).mode & 0o777, 0o600)
+    calls.length = 0
+    const again = transport.run(opts, { config: 'x', request, cacheFile })
+    assert.deepEqual(calls, ['PROPFIND'])
+    assert.deepEqual(again.events, first.events)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
+test('sanitized Nextcloud apple calendar colors are extracted, absent color stays empty', () => {
+  const dav = require('../caldav.js')
+  const xml = fs.readFileSync(path.join(__dirname, 'fixtures/sanitized-props.xml'), 'utf8')
+  const parsed = dav.parseMultistatus(xml)
+  assert.equal(parsed.ok, true, parsed.error)
+  assert.equal(parsed.entries.find(x => x.href.endsWith('/workdays/')).calendarColor, '#D0746D')
+  assert.equal(parsed.entries.find(x => x.href.endsWith('/personal/')).calendarColor, '')
+})
+
+test('cache rejects world-readable or oversized files', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-cache-test-'))
+  const file = path.join(dir, 'snap.json')
+  try {
+    transport.writeCache({ events: ['ok'] }, file)
+    assert.deepEqual(transport.readCache(file), { events: ['ok'] })
+    fs.chmodSync(file, 0o644)
+    assert.deepEqual(transport.readCache(file), {})
+    fs.writeFileSync(file, ' '.repeat(4 * 1024 * 1024 + 1))
+    assert.deepEqual(transport.readCache(file), {})
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('bad event in one calendar preserves the good calendar', () => {
   const good = 'https://example.org/dav/good/'
   const bad = 'https://example.org/dav/bad/'

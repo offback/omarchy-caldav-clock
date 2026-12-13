@@ -26,8 +26,9 @@ Item {
   // Map of "YYYY-MM-DD" -> array of HEY event objects (each tagged with `circled`).
   property var eventsByDate: ({})
   property var caldavEvents: []
-  property var caldavTags: ({})
-  property var caldavSnapshots: ({})
+  property bool nodeAvailable: false
+  property bool nodeProbed: false
+  property bool _caldavResetCache: false
   property bool caldavLoading: false
   property string caldavError: ""
   property bool caldavReady: false
@@ -42,8 +43,7 @@ Item {
   }
   onSettingsChanged: {
     _caldavLastFetch = 0
-    caldavTags = ({})
-    caldavSnapshots = ({})
+    _caldavResetCache = true
     if (active && caldavEnabled) refreshCaldav()
   }
 
@@ -400,25 +400,36 @@ Item {
   property double _caldavLastFetch: 0
   function refreshCaldav(force) {
     if (!active || !caldavEnabled || caldavProcess.running || !_activeAnchors.length) return
+    if (!nodeProbed) { if (!nodeProbe.running) nodeProbe.running = true; return }
+    if (!nodeAvailable) { caldavError = "node-missing"; return }
     var from = _activeAnchors[0] + "T00:00:00Z"
     var last = _activeAnchors[_activeAnchors.length - 1]
     var to = new Date(Date.parse(last + "T00:00:00Z") + 7 * 86400000).toISOString()
     var windowKey = from + "/" + to
     if (!force && windowKey === _caldavWindow && Date.now() - _caldavLastFetch < refreshIntervalMs) return
-    if (windowKey !== _caldavWindow) { caldavTags = ({}); caldavSnapshots = ({}) }
     _caldavWindow = windowKey
     caldavLoading = true
-    var cached = JSON.stringify(caldavSnapshots)
-    if (cached.length > 48000) { caldavTags = ({}); caldavSnapshots = ({}) }
     caldavProcess.command = ["node", Qt.resolvedUrl("caldav-transport.js").toLocalFile(), JSON.stringify({
       from: from, to: to,
       caldavCalendarUrls: setting("caldavCalendarUrls", []),
       caldavCircledCategories: setting("caldavCircledCategories", []),
       caldavCircledCalendars: setting("caldavCircledCalendars", []),
-      zoneOffsets: setting("caldavZoneOffsets", {}),
-      previous: caldavTags, snapshots: caldavSnapshots
+      resetCache: _caldavResetCache
     })]
+    _caldavResetCache = false
     caldavProcess.running = true
+  }
+
+  Process {
+    id: nodeProbe
+    running: false
+    command: ["bash", "-c", "command -v node >/dev/null 2>&1"]
+    onExited: function(exitCode) {
+      root.nodeProbed = true
+      root.nodeAvailable = exitCode === 0
+      if (root.nodeAvailable) root.refreshCaldav(false)
+      else root.caldavError = "node-missing"
+    }
   }
 
   Process {
@@ -433,8 +444,6 @@ Item {
         var response = JSON.parse(caldavOutput.text)
         if (exitCode !== 0 || !response.ok || !Array.isArray(response.events)) throw Error(response.error || "CalDAV sync failed")
         root.caldavEvents = response.events
-        root.caldavTags = response.tags
-        root.caldavSnapshots = response.snapshots
         root.caldavError = response.errors && response.errors.length ? "Some CalDAV calendars failed; previous events retained" : ""
         root.caldavReady = true
         root._caldavLastFetch = Date.now()
