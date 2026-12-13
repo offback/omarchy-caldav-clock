@@ -1,0 +1,17 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const ical = require('../ical.js')
+const hey = require('../HeyModel.js')
+const window = { from: '2026-01-01T00:00:00Z', to: '2026-03-01T00:00:00Z' }
+function calendar(events) { return 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n' + events.join('\r\n') + '\r\nEND:VCALENDAR' }
+function event(uid, body) { return 'BEGIN:VEVENT\r\nUID:' + uid + '\r\n' + body + '\r\nEND:VEVENT' }
+function parse(events, opts = {}) { return ical.parse(calendar(events), { ...window, ...opts }) }
+test('weekly COUNT limits occurrences', () => { const r = parse([event('a', 'DTSTART:20260106T100000Z\r\nDTEND:20260106T110000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Meeting')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-06', '2026-01-13', '2026-01-20']) })
+test('monthly ordinal second Tuesday', () => { const r = parse([event('a', 'DTSTART:20260113T100000Z\r\nRRULE:FREQ=MONTHLY;COUNT=2;BYDAY=2TU')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-13', '2026-02-10']) })
+test('EXDATE and RECURRENCE-ID override retain identity', () => { const r = parse([event('a', 'DTSTART:20260106T100000Z\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20260113T100000Z'), event('a', 'RECURRENCE-ID:20260120T100000Z\r\nDTSTART:20260121T120000Z\r\nSUMMARY:Moved')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-06', '2026-01-21', '2026-01-27']); assert.match(r.events[1].key, /20260120|1768903200000/) })
+test('exclusive DATE DTEND becomes inclusive HEY days', () => { const r = parse([event('a', 'DTSTART;VALUE=DATE:20260103\r\nDTEND;VALUE=DATE:20260106')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events[0].dates, ['2026-01-03', '2026-01-04', '2026-01-05']); assert.equal(r.events[0].endsAt, '2026-01-05T00:00:00Z') })
+test('TZID crossing UTC midnight', () => { const r = parse([event('a', 'DTSTART;TZID=America/New_York:20260106T230000\r\nDURATION:PT2H')]); assert.equal(r.ok, true, r.error); assert.equal(r.events[0].startsAt, '2026-01-07T04:00:00.000Z'); assert.deepEqual(r.events[0].dates, ['2026-01-06', '2026-01-07']) })
+test('folded escaped TEXT and markup remain neutralized by display path', () => { const r = parse([event('a', 'DTSTART:20260106T100000Z\r\nSUMMARY:<img src=x onerror=alert(1)>\\, team\r\n meeting\r\nCATEGORIES:Circle')], { circledCategories: ['Circle'] }); assert.equal(r.ok, true, r.error); assert.equal(r.events[0].circled, true); assert.match(r.events[0].title, /, teammeeting/); assert.doesNotMatch(hey.safeDisplayText(r.events[0].title), /<img/) })
+test('malicious recurrence fails rather than truncating silently', () => { const r = parse([event('a', 'DTSTART:20260101T100000Z\r\nRRULE:FREQ=DAILY;COUNT=1000')]); assert.equal(r.ok, false); assert.match(r.error, /cap/) })
+test('malformed ICS and unsupported RRULE return errors', () => { assert.equal(ical.parse('BEGIN:VCALENDAR\nBEGIN:VEVENT').ok, false); assert.equal(parse([event('a', 'DTSTART:20260101T100000Z\r\nRRULE:FREQ=MONTHLY;BYSETPOS=1')]).ok, false) })
+test('RDATE and cancelled overrides', () => { const r = parse([event('a', 'DTSTART:20260101T100000Z\r\nRDATE:20260103T100000Z\r\nRRULE:FREQ=DAILY;COUNT=2'), event('a', 'RECURRENCE-ID:20260102T100000Z\r\nDTSTART:20260102T100000Z\r\nSTATUS:CANCELLED')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-01', '2026-01-03']) })
