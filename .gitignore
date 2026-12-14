@@ -3,3 +3,7 @@
 .DS_Store
 node_modules/
 __pycache__/
+# Test scratch. Keep these out of the plugin folder entirely: validate rejects
+# symlinks anywhere inside it, so put isolated HOME/XDG/TMPDIR paths elsewhere.
+.local-check/
+.verify*/

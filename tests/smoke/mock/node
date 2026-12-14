@@ -1,0 +1,11 @@
+#!/usr/bin/node
+// Stand-in for `node caldav-transport.js --stdin` (Service.qml invokes exactly that).
+// Put this directory first on PATH and the worker call resolves here instead.
+// Sync (no action) reports one writable calendar; create of title "Example" succeeds
+// and asks for a cache reset; anything else fails so the test notices drift.
+const fs = require('fs')
+const r = JSON.parse(fs.readFileSync(0, 'utf8'))
+if (process.argv.length !== 4 || process.argv[3] !== '--stdin' || r.caldavCalendarUrls[0] !== 'mock') process.exit(2)
+if (!r.action) console.log(JSON.stringify({ok:true,events:[],calendars:[{calendarUrl:'mock',name:'Sample',rights:{create:true}}],zone:r.resetCache?'Reset':'UTC'}))
+else if (r.action === 'create' && r.draft.title === 'Example') console.log(JSON.stringify({ok:true,resetCache:true}))
+else process.exit(3)

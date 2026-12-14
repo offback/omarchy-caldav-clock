@@ -150,6 +150,11 @@ The manifest retains `omarchy.clonedFrom: omarchy.clock`. See [LICENSE](LICENSE)
 
 ```sh
 node --test tests/*.test.js
+/usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'
+QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input tests/tst_editor.qml
+tests/smoke/run.sh
 omarchy plugin validate .
 omarchy agent look plugin .
 ```
+
+Run the suites with `HOME`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME` and `TMPDIR` pointing outside this folder; test code writes snapshots and caches, and stray scratch that contains a symlink makes `omarchy plugin validate` fail. `tests/smoke/run.sh` drives sync, a native create and the cache reset against a mock worker in a temp config directory, and prints `smoke: passed`.
