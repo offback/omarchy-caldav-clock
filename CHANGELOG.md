@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.2 — 2026-12-14
+
+Setup asks what a date click does before it asks for anything else.
+
+- The click mode is now its own question: `native` (the editor in the popup), `web`, or `none`. Before, the choice was buried in the web-link prompt, where only the literal word `native` selected the editor and anyone without a web calendar saw no way to reach it.
+- Choosing `web` asks for `app` or `browser` and then for the day URL. Enter at the URL prompt keeps the configured link and changes only the mode; `-` still clears it and disables clicks.
+- A pasted day URL at the first question is still accepted and means the web calendar in an app.
+- `--links-only` help text names the three modes.
+
 ## 1.1.1 — 2026-12-14
 
 Fixes found by an independent review of 1.1.0.

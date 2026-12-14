@@ -22,7 +22,7 @@ Install from this repository URL, or install a local checkout with `omarchy plug
 
 ## Interactive setup
 
-After installing and enabling the plugin, run `python3 setup.py` from this repository (or its installed plugin directory). Enter the full HTTPS CalDAV URL: a server root if it supports discovery, or the provider's DAV endpoint (including its path). The setup derives the origin for credential pinning; the account/app password is hidden and passed to curl on stdin, not on a command line. The utility discovers the principal, calendar home, and event calendars (trying Nextcloud's `/remote.php/dav/` only if the server root rejects PROPFIND with 405), then lets you choose which to sync and which to circle. It shows the changes and asks before writing. It updates only the plugin entry in `~/.config/omarchy/shell.json`, stores credentials separately in a mode-0600 file, and prints the shell restart command. Use an app password where your server supports one. Discovery requires a public HTTPS server accepted by the clock's origin policy; it does not follow cross-origin redirects. Python 3 is required for setup.
+After installing and enabling the plugin, run `python3 setup.py` from this repository (or its installed plugin directory). Enter the full HTTPS CalDAV URL: a server root if it supports discovery, or the provider's DAV endpoint (including its path). The setup derives the origin for credential pinning; the account/app password is hidden and passed to curl on stdin, not on a command line. The utility discovers the principal, calendar home, and event calendars (trying Nextcloud's `/remote.php/dav/` only if the server root rejects PROPFIND with 405), then lets you choose which to sync and which to circle. It then asks what a date click should do: the native editor, a page in your web calendar, or nothing. It shows the changes and asks before writing. It updates only the plugin entry in `~/.config/omarchy/shell.json`, stores credentials separately in a mode-0600 file, and prints the shell restart command. Use an app password where your server supports one. Discovery requires a public HTTPS server accepted by the clock's origin policy; it does not follow cross-origin redirects. Python 3 is required for setup.
 
 For manual setup or troubleshooting, follow the steps below.
 
@@ -36,15 +36,13 @@ The server must report write privileges. Updates and deletes also require a stro
 
 Drafts stay in memory across popup closes, not shell restarts. On conflict, copy your changes, discard the draft, refresh and reopen to merge manually. If the outcome is unknown, check the server before entering the event again. Writes are never queued offline. Successful changes clear the snapshot and trigger a refresh.
 
-## Open a date in a web calendar
+## Where a date click goes
 
-During setup, or later with `python3 setup.py --links-only`, choose where date clicks go. The links-only option skips discovery and never asks for or changes credentials. Run `omarchy restart shell` after saving.
+Setup asks this first, and `python3 setup.py --links-only` changes it later without running discovery or touching credentials. Run `omarchy restart shell` after saving.
 
-1. Open a day in your web calendar. Copy the HTTPS URL and replace the `YYYY-MM-DD` date with `{date}`. For example: `https://calendar.example.org/day?date={date}`. Use exactly one placeholder. Do not include passwords, tokens or private share links: this URL is stored in shell settings.
-2. Choose `native` (web fallback), `app` (Omarchy web app, requires a supported Chromium-based browser) or `browser` (default browser). Confirm to save.
-3. At the URL prompt, Enter keeps existing settings, `native` keeps the existing link but switches left-click to native, and `-` clears the link and disables clicks. Web-only modes require a valid link.
-
-CalDAV doesn't specify a web interface. The web calendar can be hosted separately from your DAV server. If your provider doesn't have date links, leave clicks disabled or use a separate web client that supports them. For collection paths containing `/remote.php/dav/`, setup offers an optional `nextcloud` shortcut (e.g. `https://cloud.example.org/index.php/apps/calendar/timeGridDay/{date}`). Check the suggested path against your installation or paste your own template. No provider is selected automatically.
+1. Answer `native` to edit events in the popup, `web` to open a page in your web calendar, or `none` to disable clicks. Enter keeps the current settings. `native` is the default for new installs, and an existing web link stays available on right-click.
+2. For `web`, choose `app` (Omarchy web app, requires a supported Chromium-based browser) or `browser` (default browser), then paste the day URL. Open a day in your web calendar, copy the HTTPS URL and replace the `YYYY-MM-DD` date with `{date}`. For example: `https://calendar.example.org/day?date={date}`. Use exactly one placeholder. Do not include passwords, tokens or private share links: this URL is stored in shell settings. If your CalDAV path contains `/remote.php/dav/`, setup offers a `nextcloud` shortcut (e.g. `https://cloud.example.org/index.php/apps/calendar/timeGridDay/{date}`); check it against your installation or paste your own template. No provider is selected automatically.
+3. At the URL prompt, Enter keeps the configured link, and `-` clears it and disables clicks. Pasting a URL at the first question is still accepted and means the web calendar in an app.
 
 ## Quick start
 

@@ -127,29 +127,48 @@ def private_json(path, data):
             os.unlink(temp)
 
 
-def choose_link(urls):
-    print('Optional: open any date in a web calendar. Use its HTTPS day URL, not a DAV collection.')
+def choose_link(urls, current=''):
     base, marker, _ = (urls[0] if urls else '').partition('/remote.php/dav/')
-    if marker:
-        suggestion = base + '/index.php/apps/calendar/timeGridDay/{date}'
-        print('For Nextcloud Calendar, type nextcloud to use: ' + suggestion)
-    link = input('Day URL with {date} (Enter keeps settings, native keeps link for right-click, - disables): ').strip()
-    if link.lower() == 'native':
-        return {'openAction': 'native'}
-    if marker and link.lower() == 'nextcloud':
-        link = suggestion
-    if not link:
+    suggestion = base + '/index.php/apps/calendar/timeGridDay/{date}' if marker else ''
+    print('A date click can open the native editor, a web calendar page, or nothing.')
+    mode = input('Date click opens (Enter keeps settings): native, web or none: ').strip().lower()
+    if not mode:
         return {}
+    if mode == 'native':
+        if current:
+            print(f'Left-click opens the editor; right-click keeps {current}.')
+        return {'openAction': 'native'}
+    if mode in ('none', '-'):
+        return {'openAction': 'none', 'caldavDayUrlTemplate': ''}
+    if mode.startswith('https://'):
+        # A pasted day URL implies the web calendar, opened as an app.
+        action, link = 'app', mode
+    elif mode in ('web', 'app', 'browser'):
+        action = mode
+        if mode == 'web':
+            action = input('Open web dates in app or browser [app]: ').strip().lower() or 'app'
+            if action not in ('app', 'browser'):
+                raise ValueError('Choose app or browser')
+        link = ''
+    else:
+        raise ValueError('Choose native, web or none')
+    if not link:
+        if suggestion:
+            print('For Nextcloud Calendar, type nextcloud to use: ' + suggestion)
+        link = input('Day URL with {date} (Enter keeps settings, - disables web links): ').strip()
+    if not link:
+        # Only the click mode changes; the configured link, if any, stays.
+        print(f'Keeping the configured link: {current}' if current else 'No web link set; dates will not open a web page.')
+        return {'openAction': action}
     if link == '-':
         return {'openAction': 'none', 'caldavDayUrlTemplate': ''}
+    if marker and link.lower() == 'nextcloud':
+        link = suggestion
     match = re.fullmatch(r'https://(?:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\[[a-fA-F0-9:]+\])(?::([0-9]{1,5}))?/[^\s{}\\\x00-\x1f\x7f]*\{date\}[^\s{}\\\x00-\x1f\x7f]*', link)
     if not match or (match[1] and not 1 <= int(match[1]) <= 65535):
         raise ValueError('Use an HTTPS web calendar URL with exactly one {date} after the hostname and no credentials')
     urlsplit(link)  # Validate bracketed IPv6 literals beyond the character allowlist.
-    action = input('Click mode: native, app or browser [native]: ').strip().lower() or 'native'
-    if action not in ('native', 'app', 'browser'):
-        raise ValueError('Choose native, app or browser')
-    print(f'Open dates in {action}: {link}')
+    print(f'Date clicks open {link} in {action}.')
     return {'caldavDayUrlTemplate': link, 'openAction': action}
 
 
@@ -164,7 +183,7 @@ def read_clock(shell):
 
 def configure_links(shell):
     _, entry = read_clock(shell)
-    link = choose_link(entry.get('caldavCalendarUrls', []))
+    link = choose_link(entry.get('caldavCalendarUrls', []), entry.get('caldavDayUrlTemplate', ''))
     if not link or input('Update date clicks in shell.json? [y/N] ').strip().lower() != 'y':
         print('Nothing written.')
         return
@@ -257,7 +276,11 @@ def main(links_only=False):
         raise ValueError('Circled calendars must also be synced')
     urls = [calendars[n - 1][1] for n in selected]
     rings = [calendars[n - 1][1] for n in circled]
-    link = choose_link(urls)
+    try:
+        current = read_clock(shell)[1].get('caldavDayUrlTemplate', '')
+    except (ValueError, OSError, KeyError, json.JSONDecodeError):
+        current = ''  # save() reports the missing plugin after the remaining prompts
+    link = choose_link(urls, current)
     if input(f'Write {len(urls)} calendars to shell.json and private credentials to caldav.json? [y/N] ').strip().lower() != 'y':
         print('Cancelled; nothing written.')
         return
@@ -268,7 +291,7 @@ def main(links_only=False):
 if __name__ == '__main__':
     try:
         parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument('--links-only', action='store_true', help='configure date clicks without DAV discovery or credentials')
+        parser.add_argument('--links-only', action='store_true', help='choose what a date click does (native editor, web calendar, none) without DAV discovery or credentials')
         main(parser.parse_args().links_only)
     except (ValueError, OSError, KeyError, json.JSONDecodeError, subprocess.TimeoutExpired, ET.ParseError) as error:
         print('Setup failed: ' + str(error).replace('\n', ' ')[:240], file=__import__('sys').stderr)

@@ -97,7 +97,7 @@ class SetupTests(unittest.TestCase):
             shell = Path(tmp) / '.config/omarchy/shell.json'
             shell.parent.mkdir(parents=True)
             shell.write_text(json.dumps({'bar': {'layout': {'center': [{'id': s.PLUGIN}]}}}))
-            answers = ['https://dav.example.org/dav/', 'u', '', '', link, 'browser', 'y']
+            answers = ['https://dav.example.org/dav/', 'u', '', '', 'web', 'browser', link, 'y']
             with patch('builtins.input', side_effect=answers), patch.object(s.getpass, 'getpass', return_value='secret'), \
                     patch.object(s, 'discover', return_value=[('Work', 'https://dav.example.org/work/')]):
                 s.main()
@@ -105,30 +105,54 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(entry.get('caldavDayUrlTemplate'), link)
             self.assertEqual(entry['openAction'], 'browser')
 
-    def test_native_preserves_optional_web_fallback(self):
-        with patch('builtins.input', return_value='native'):
-            self.assertEqual(self.module.choose_link([]), {'openAction': 'native'})
+    def test_click_mode_is_asked_before_any_web_link(self):
+        # Native and none never ask for a URL at all.
+        with patch('builtins.input', side_effect=['native']):
+            self.assertEqual(self.module.choose_link([], 'https://old.example/{date}'), {'openAction': 'native'})
+        with patch('builtins.input', side_effect=['none']):
+            self.assertEqual(self.module.choose_link([]), {'openAction': 'none', 'caldavDayUrlTemplate': ''})
+        with patch('builtins.input', side_effect=['-']):
+            self.assertEqual(self.module.choose_link([]), {'openAction': 'none', 'caldavDayUrlTemplate': ''})
+        # Enter keeps the current settings.
+        with patch('builtins.input', return_value=''):
+            self.assertEqual(self.module.choose_link([]), {})
+
+    def test_web_mode_asks_for_action_then_link(self):
         url = 'https://calendar.example.org/{date}'
-        with patch('builtins.input', side_effect=[url, '']):
-            self.assertEqual(self.module.choose_link([]), {'openAction': 'native', 'caldavDayUrlTemplate': url})
+        with patch('builtins.input', side_effect=['web', '', url]):
+            self.assertEqual(self.module.choose_link([]), {'openAction': 'app', 'caldavDayUrlTemplate': url})
+        with patch('builtins.input', side_effect=['web', 'browser', url]):
+            self.assertEqual(self.module.choose_link([]), {'openAction': 'browser', 'caldavDayUrlTemplate': url})
+        # Enter at the URL prompt keeps the configured link and only changes the mode.
+        with patch('builtins.input', side_effect=['web', 'app', '']):
+            self.assertEqual(self.module.choose_link([], url), {'openAction': 'app'})
+        with patch('builtins.input', side_effect=['app', '']):
+            self.assertEqual(self.module.choose_link([], url), {'openAction': 'app'})
+        # A pasted day URL still works and means the web calendar in an app.
+        with patch('builtins.input', return_value=url):
+            self.assertEqual(self.module.choose_link([]), {'openAction': 'app', 'caldavDayUrlTemplate': url})
 
     def test_nextcloud_shortcut_is_explicit_and_preserves_subpath(self):
-        with patch('builtins.input', side_effect=['nextcloud', '']):
+        with patch('builtins.input', side_effect=['web', '', 'nextcloud']):
             link = self.module.choose_link(['https://cloud.example.org/nc/remote.php/dav/calendars/u/a/'])
         self.assertEqual(link['caldavDayUrlTemplate'], 'https://cloud.example.org/nc/index.php/apps/calendar/timeGridDay/{date}')
-        with patch('builtins.input', return_value=''):
-            self.assertEqual(self.module.choose_link(['https://dav.example.org/a/']), {})
-        for value in ['nextcloud', 'https://host/day', 'https://u@host/{date}', 'http://host/{date}']:
+        for value in ['nextcloud', 'http://host/{date}', 'editor']:
             with patch('builtins.input', return_value=value), self.assertRaises(ValueError):
+                self.module.choose_link(['https://dav.example.org/a/'])
+        for value in ['https://host/day', 'https://u@host/{date}']:
+            with patch('builtins.input', return_value=value), self.assertRaises(ValueError):
+                self.module.choose_link(['https://dav.example.org/a/'])
+        with patch('builtins.input', side_effect=['web', 'chrome']):
+            with self.assertRaises(ValueError):
                 self.module.choose_link(['https://dav.example.org/a/'])
 
     def test_day_link_ipv6(self):
         for host in ['::1', '2001:db8::', '2001:db8::1', '2001:db8:0:0:0:0:0:1']:
             link = f'https://[{host}]:8443/{{date}}'
-            with patch('builtins.input', side_effect=[link, '']):
+            with patch('builtins.input', return_value=link):
                 self.assertEqual(self.module.choose_link([])['caldavDayUrlTemplate'], link)
         for host in ['deadbeef', '1:2', '1::2::3', '12345::', '1:2:3:4:5:6:7::8']:
-            with self.subTest(host=host), patch('builtins.input', side_effect=[f'https://[{host}]/{{date}}', '']):
+            with self.subTest(host=host), patch('builtins.input', return_value=f'https://[{host}]/{{date}}'):
                 with self.assertRaises(ValueError):
                     self.module.choose_link([])
 
@@ -140,7 +164,7 @@ class SetupTests(unittest.TestCase):
             entry = {'id': s.PLUGIN, 'caldavCalendarUrls': urls, 'circleColor': 'accent'}
             shell.write_text(json.dumps({'bar': {'layout': {'center': [entry]}}}))
             link = 'https://web.example.org/#/day/{date}'
-            with patch('builtins.input', side_effect=[link, 'app', 'y']):
+            with patch('builtins.input', side_effect=[link, 'y']):
                 s.configure_links(shell)
             saved = json.loads(shell.read_text())['bar']['layout']['center'][0]
             self.assertEqual(saved, dict(entry, openAction='app', caldavDayUrlTemplate=link))
