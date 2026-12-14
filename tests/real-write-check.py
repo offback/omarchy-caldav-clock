@@ -15,16 +15,21 @@ read the plan it prints before it does anything:
     --readonly  https://cloud.example.com/remote.php/dav/calendars/me/birthdays/ \
     --date 2026-12-15
 
-Every event it creates carries a "caldav-clock write test" title prefix, and it
-removes any leftovers before reporting. Credentials come from the plugin's own
-0600 file; the server is only contacted through caldav-transport.js.
+Every event it creates carries a "caldav-clock write test" title prefix and a
+description marker, and it removes any leftovers before reporting. Credentials
+come from the plugin's own 0600 file. Reads and writes go through
+caldav-transport.js; one probe deliberately PUTs directly with curl, to move the
+server ETag the way another client would.
 """
 import argparse
+import atexit
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER = os.path.join(os.path.dirname(HERE), 'caldav-transport.js')
@@ -44,8 +49,8 @@ if not args.yes:
 if not os.path.exists(CREDS):
     sys.exit('missing credential file: %s' % CREDS)
 
-cache = os.path.join(os.environ.get('TMPDIR', '/tmp'), 'caldav-write-check-cache')
-os.makedirs(cache, exist_ok=True)
+cache = tempfile.mkdtemp(prefix='caldav-write-check-')
+atexit.register(shutil.rmtree, cache, True)
 day = datetime.date.fromisoformat(args.date)
 window = ((day - datetime.timedelta(days=1)).isoformat(), (day + datetime.timedelta(days=2)).isoformat())
 checks = []
@@ -68,7 +73,8 @@ def sync():
 
 
 def ours(events):
-    return [e for e in events if (e.get('title') or '').startswith('caldav-clock write test')]
+    return [e for e in events if (e.get('title') or '').startswith('caldav-clock write test')
+            and (e.get('description') or '').startswith('created by tests/real-write-check.py')]
 
 
 def check(name, condition, detail=''):

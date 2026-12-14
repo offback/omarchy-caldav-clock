@@ -187,7 +187,7 @@ function request(url, method, body, config, depth = 1, condition) {
   try {
     fs.writeFileSync(bodyPath, body, { mode: 0o600, flag: 'wx' })
     function invoke(configArg) {
-      const args = resource ? ['--silent','--anyauth','--max-time','15','--config',configArg,'-X',method,'--dump-header',path.join(dir,'headers'),'--output',outputPath,'--write-out','%{http_code}'] : dav.curlArgs(url, configArg, bodyPath, method, outputPath, depth).slice(0, -1)
+      const args = resource ? ['--silent','--show-error','--anyauth','--max-time','15','--config',configArg,'-X',method,'--dump-header',path.join(dir,'headers'),'--output',outputPath,'--write-out','%{http_code}'] : dav.curlArgs(url, configArg, bodyPath, method, outputPath, depth).slice(0, -1)
       if (method === 'PUT') args.push('-H','Content-Type: text/calendar; charset=utf-8','--data-binary','@' + bodyPath)
       return spawnSync('curl', ['-q','--globoff','--proto','=https','--max-filesize',String(MAX),...args], { input: configArg === '-' ? config : undefined, encoding: 'utf8', timeout: 18000, maxBuffer: 4096 })
     }
@@ -235,10 +235,13 @@ function strong(tag) {
 function member(url, href) {
   const base = url.endsWith('/') ? url : url + '/'
   if (typeof href !== 'string' || !href || href.length > 2048 || /\\/.test(href)) fail('invalid-resource')
-  const resolved = safeHref(base, href)
+  let resolved
+  try { resolved = safeHref(base, href) } catch (_) { fail('invalid-resource') }
   if (!resolved.startsWith(base) || resolved.length > 2048 || !/^[^/]+$/.test(resolved.slice(base.length))) fail('invalid-resource')
   for (const segment of new URL(resolved).pathname.split('/')) {
-    if (/[\x00-\x1f\x7f%/\\?#;]/.test(decodeURIComponent(segment))) fail('invalid-resource')
+    let decoded
+    try { decoded = decodeURIComponent(segment) } catch (_) { fail('invalid-resource') }
+    if (/[\x00-\x1f\x7f%/\\?#;]/.test(decoded)) fail('invalid-resource')
   }
   return resolved
 }

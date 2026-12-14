@@ -1,4 +1,4 @@
-#!/usr/bin/node
+#!/usr/bin/env node
 // Stand-in for `node caldav-transport.js --stdin` (Service.qml invokes exactly that).
 // Put this directory first on PATH and the worker call resolves here instead.
 // Sync (no action) reports one writable calendar; create of title "Example" succeeds

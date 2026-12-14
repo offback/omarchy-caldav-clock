@@ -2,6 +2,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const os = require('node:os')
 const { run } = require('../caldav-transport')
 const dav = require('../caldav')
 const calendarUrl = 'https://example.org/books/a/'
@@ -10,7 +11,7 @@ const resource = { calendarUrl, href, uid: 'abc', etag: '"1"' }
 const draft = { title: 'Lunch', location: 'A,B;C', description: 'x\\n\nBEGIN:VEVENT', allDay: false, start: '2026-03-07T13:00', end: '2026-03-08T13:00', zone: 'America/New_York' }
 const calendar = ['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VEVENT','UID:abc','DTSTART:20260307T180000Z','DTEND:20260308T170000Z','SUMMARY:Lunch','X-TEST:keep',' folded','BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:private','TRIGGER:-PT5M','END:VALARM','END:VEVENT','END:VCALENDAR',''].join('\r\n')
 function fixture(t) {
-  const dir = fs.mkdtempSync('./.edit-test-')
+  const dir = fs.mkdtempSync(os.tmpdir() + '/caldav-edit-test-')
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const f = { calls: [], cacheFile: dir + '/cache', credentials: { origin: 'https://example.org', config: 'mock' }, rights: { create: true, update: true, delete: true }, data: calendar, tag: resource.etag,
     request(url, method, body, config, depth, condition) {
@@ -136,7 +137,7 @@ test('TZID edits preserve wall time and alarm, invalid drafts cannot write', t =
 test('worker stdin through mock curl: auth challenge, strong ETag, redirects and privacy', t => {
   const path = require('node:path')
   const { spawnSync } = require('node:child_process')
-  const home = fs.mkdtempSync(path.resolve('.worker-test-'))
+  const home = fs.mkdtempSync(os.tmpdir() + '/caldav-worker-test-')
   t.after(() => fs.rmSync(home, { recursive: true, force: true }))
   const dir = path.join(home, '.config/omarchy/omarchy-caldav-clock')
   fs.mkdirSync(dir, { recursive: true })
@@ -167,4 +168,32 @@ default: process.exit(1)
     assert.equal(result.ok, status === '204', result.error)
     if (status === '412') assert.equal(result.code, 'conflict')
   }
+})
+
+test('malformed and cross-origin resource hrefs report invalid-resource, not transport', t => {
+  const f = fixture(t)
+  for (const h of [calendarUrl + 'a%zz.ics', 'https://evil.example/x.ics']) {
+    assert.equal(f.go('load', { resource: { ...resource, href: h } }).code, 'invalid-resource')
+  }
+  assert.equal(f.calls.length, 0)
+})
+test('a BOM or a trailing blank line does not make an event view-only', t => {
+  const f = fixture(t)
+  for (const data of ['\ufeff' + calendar, calendar + '\r\n', calendar.replace(/\r\n$/, '\r\n\r\n')]) {
+    f.data = data
+    const loaded = f.go('load')
+    assert.equal(loaded.ok, true, loaded.code)
+    assert.equal(loaded.draft.title, 'Lunch')
+  }
+})
+test('a VALARM email alarm leaves the event editable and survives the rewrite', t => {
+  const f = fixture(t)
+  f.data = calendar.replace('ACTION:DISPLAY', 'ACTION:EMAIL\r\nATTENDEE:mailto:a@b.c\r\nSUMMARY:alarm')
+  const loaded = f.go('load')
+  assert.equal(loaded.ok, true, loaded.code)
+  const updated = f.go('update', { draft: { ...loaded.draft, title: 'Edited' } })
+  assert.equal(updated.ok, true, updated.code)
+  const put = f.calls.filter(c => c.method === 'PUT').pop()
+  assert.match(put.body, /ACTION:EMAIL/)
+  assert.match(put.body, /ATTENDEE:mailto:a@b\.c/)
 })

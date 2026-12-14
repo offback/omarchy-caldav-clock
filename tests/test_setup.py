@@ -153,3 +153,50 @@ class SetupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.module.save(shell, cred, 'https://cloud.example.com', 'u', 'secret', [], [])
             self.assertFalse(cred.exists())
+
+    def test_credential_config_is_raw_utf8_and_curl_quoted(self):
+        s = self.module
+        seen = {}
+
+        class Done:
+            returncode = 0
+            stdout = '207 '
+            stderr = ''
+
+        def fake_run(args, **kwargs):
+            seen['input'] = kwargs.get('input')
+            return Done()
+
+        with patch.object(s.subprocess, 'run', fake_run):
+            fetch = s.curl_fetch('https://cloud.example.com', 'user', 'p\u00e4ss"w\u00f6rd\\x')
+            with self.assertRaises(Exception):
+                fetch('https://cloud.example.com/dav/', 0, s.PRINCIPAL)
+        self.assertEqual(seen['input'], 'user = "user:p\u00e4ss\\"w\u00f6rd\\\\x"\n')
+
+    def test_redirect_is_reported_as_a_redirect_not_a_password_problem(self):
+        error = self.module.DiscoveryHttpError(301, 'https://cloud.example.com/remote.php/dav/')
+        text = str(error)
+        self.assertIn('redirects', text)
+        self.assertIn('remote.php/dav', text)
+        self.assertNotIn('app password', text)
+
+    def test_write_shell_refuses_a_symlinked_shell_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / 'real.json'
+            real.write_text('{"bar":{}}')
+            link = Path(tmp) / 'shell.json'
+            link.symlink_to(real)
+            with self.assertRaises(ValueError):
+                self.module.write_shell(link, {})
+            self.assertEqual(real.read_text(), '{"bar":{}}')
+
+    def test_write_failure_removes_a_freshly_written_credential(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shell = Path(tmp) / 'shell.json'
+            shell.write_text('{"bar":{"layout":{"center":[{"id":"offback.caldav-clock"}]}}}')
+            cred = Path(tmp) / 'private' / 'caldav.json'
+            urls = ['https://cloud.example.com/remote.php/dav/calendars/u/c/']
+            with patch.object(self.module, 'write_shell', side_effect=OSError('disk full')):
+                with self.assertRaises(OSError):
+                    self.module.save(shell, cred, 'https://cloud.example.com', 'u', 'secret', urls, urls)
+            self.assertFalse(cred.exists())

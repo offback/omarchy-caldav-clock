@@ -106,7 +106,7 @@ Settings are fields on the `id: "offback.caldav-clock"` entry in `~/.config/omar
 | `caldavCalendarUrls` | HTTPS URL array | `[]` | Calendar collection URLs to sync. |
 | `caldavCircledCalendars` | HTTPS URL array | `[]` | Collections whose events get rings. |
 | `caldavCircledCategories` | string array | `[]` | iCalendar categories whose events get rings. |
-| `caldavDayUrlTemplate` | HTTPS URL string | `""` | Click target containing `{date}`; blank disables click-through. |
+| `caldavDayUrlTemplate` | HTTPS URL string | `""` | Click target containing `{date}`. Blank disables web links; the native editor stays available. |
 
 ### Credential file
 

@@ -95,11 +95,16 @@ Item {
   function startWorker(request, callback) {
     const url = String(Qt.resolvedUrl("caldav-transport.js"))
     if (!url.startsWith("file:///")) { caldavError = "configuration-failure"; return false }
+    // A literal '%' in the plugin path makes decodeURIComponent throw; never leave
+    // caldavLoading latched, or refresh/edit stay refused until the shell restarts.
+    let worker = ""
+    try { worker = decodeURIComponent(url.slice(7)) } catch (e) { worker = "" }
+    if (!worker) { caldavError = "configuration-failure"; return false }
     request.caldavCalendarUrls = setting("caldavCalendarUrls", [])
     _input = JSON.stringify(request) + "\n"
     _reply = callback
     caldavLoading = true
-    caldavProcess.command = ["node", decodeURIComponent(url.slice(7)), "--stdin"]
+    caldavProcess.command = ["node", worker, "--stdin"]
     caldavProcess.stdinEnabled = true
     caldavProcess.running = true
     return true

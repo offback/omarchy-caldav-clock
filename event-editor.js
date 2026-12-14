@@ -72,7 +72,8 @@ function parseDate(prop) {
 const fields = { SUMMARY: 'title', LOCATION: 'location', DESCRIPTION: 'description' }
 function inspect(raw, uid) {
   if (typeof raw !== 'string' || raw.length > 2097152 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd]|\r(?!\n)/.test(raw)) unsupported()
-  const lines = raw.replace(/\r?\n$/, '').split(/\r?\n(?![ \t])/)
+  // A BOM or a trailing blank line would otherwise parse as a stray property.
+  const lines = raw.replace(/^\ufeff/, '').replace(/(?:\r?\n)+$/, '').split(/\r?\n(?![ \t])/)
   const props = Object.create(null)
   let component = '', seen = false, insert = -1
   for (const [index, physical] of lines.entries()) {
@@ -95,8 +96,12 @@ function inspect(raw, uid) {
       }
       continue
     }
-    if (!component || /^(METHOD|ATTENDEE|ORGANIZER|REQUEST-STATUS|RECURRENCE-ID|RRULE|RDATE|EXRULE|EXDATE|PARTICIPANT)$/.test(name)) unsupported()
-    if (component !== 'VEVENT') continue
+    if (!component) unsupported()
+    // A VALARM body is preserved verbatim, so its own properties (a legal
+    // ACTION:EMAIL alarm carries ATTENDEE and DURATION) must not fail the
+    // VEVENT blocklist. A calendar-level METHOD still means an iTIP message.
+    if (component !== 'VEVENT') { if (name === 'METHOD' && component === 'VCALENDAR') unsupported(); continue }
+    if (/^(METHOD|ATTENDEE|ORGANIZER|REQUEST-STATUS|RECURRENCE-ID|RRULE|RDATE|EXRULE|EXDATE|PARTICIPANT)$/.test(name)) unsupported()
     if (name === 'DURATION' || (name === 'STATUS' && /^CANCELLED$/i.test(value))) unsupported()
     if (!Object.hasOwn(fields, name) && !/^(UID|DTSTART|DTEND|DTSTAMP|LAST-MODIFIED|SEQUENCE)$/.test(name)) continue
     if (props[name] || (params && !['DTSTART','DTEND'].includes(name))) unsupported()

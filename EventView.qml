@@ -13,6 +13,14 @@ Flickable {
   signal web()
   readonly property var s: session
   readonly property color wash: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.09)
+  // Counts text inputs that currently hold focus, so the panel's key catcher
+  // short-circuits for typing but still handles Escape when none does. Counting
+  // focus directly avoids depending on Window.activeFocusItem's type.
+  property int _textFocus: 0
+  readonly property bool inputFocused: !!s.form && view._textFocus > 0
+  function trackTextFocus(gained) {
+    view._textFocus = Math.max(0, view._textFocus + (gained ? 1 : -1))
+  }
   clip: true
   contentWidth: width
   contentHeight: body.implicitHeight + 16
@@ -20,7 +28,7 @@ Flickable {
   Controls.ScrollBar.vertical: Controls.ScrollBar {}
   Connections {
     target: view.session
-    function onFormChanged() { view.contentY = 0 }
+    function onFormChanged() { view.contentY = 0; if (!view.session.form) view._textFocus = 0 }
     function onDayChanged() { view.contentY = 0 }
   }
   function summary(ev) {
@@ -66,6 +74,8 @@ Flickable {
     readOnly: !view.s.canUpdate || view.s.busy || view.s.confirming
     text: view.s[field]
     onTextEdited: view.s[field] = text
+    onActiveFocusChanged: view.trackTextFocus(activeFocus)
+    Component.onDestruction: if (activeFocus) view.trackTextFocus(false)
     background: Rectangle {
       radius: 5
       color: view.wash
@@ -182,6 +192,8 @@ Flickable {
         readOnly: !s.canUpdate || s.busy || s.confirming
         text: s.description
         onTextChanged: if (activeFocus && !readOnly) s.description = text
+        onActiveFocusChanged: view.trackTextFocus(activeFocus)
+        Component.onDestruction: if (activeFocus) view.trackTextFocus(false)
         background: Rectangle { radius: 5; color: view.wash; border.color: parent.activeFocus ? view.accent : "transparent" }
       }
     }

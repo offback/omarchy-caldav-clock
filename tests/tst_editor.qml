@@ -88,4 +88,16 @@ TestCase {
     verify(mock.sent.confirmed)
     mock.answer({ok:true,resetCache:true})
   }
+  // Guards the panel Escape regression: only real text focus may block keys.
+  function test_inputFocusedTracksTextField() {
+    session.back()
+    session.show("2028-03-02")
+    const field = findChild(this, "eventTitle")
+    tryVerify(() => field && field.visible && field.width > 0)
+    verify(!view.inputFocused)
+    field.forceActiveFocus()
+    tryVerify(() => view.inputFocused, 2000)
+    session.back()
+    tryVerify(() => !view.inputFocused, 2000)
+  }
 }

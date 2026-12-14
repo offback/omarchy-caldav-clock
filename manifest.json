@@ -103,6 +103,27 @@
         "label": "CalDAV day URL",
         "defaultValue": "",
         "description": "HTTPS web calendar link with one {date} (YYYY-MM-DD). Blank disables web links, not the native editor."
+      },
+      {
+        "key": "weekStartDay",
+        "type": "string",
+        "label": "Week starts on",
+        "defaultValue": "",
+        "description": "Weekday name to start the grid, or blank to follow the locale."
+      },
+      {
+        "key": "birthYear",
+        "type": "integer",
+        "label": "Birth year",
+        "defaultValue": 0,
+        "description": "Optional life-progress start year; 0 hides the progress bar."
+      },
+      {
+        "key": "lifeExpectancy",
+        "type": "integer",
+        "label": "Life expectancy",
+        "defaultValue": 0,
+        "description": "Optional life-progress span in years; 0 hides the progress bar."
       }
     ]
   }

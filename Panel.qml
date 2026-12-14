@@ -350,7 +350,9 @@ Panel {
       property alias expectancyField: expectancyField
       implicitHeight: editor.day ? Style.space(560) : calendarColumn.implicitHeight
       anchors.fill: parent
-      blocked: root.editingLife || !!editor.day
+      // Only a focused text input may swallow keys: opening the day view must never
+      // disable Escape, which still has to dismiss the panel.
+      blocked: root.editingLife || (!!editor.day && dayView.inputFocused)
       onMoveRequested: function(dx, dy) {
         if (dx !== 0) root.moveMonth(dx)
         if (dy !== 0) root.moveYear(dy)
@@ -371,6 +373,7 @@ Panel {
       }
 
       EventView {
+        id: dayView
         anchors.fill: parent
         visible: !!editor.day
         session: editor

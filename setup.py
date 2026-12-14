@@ -17,9 +17,14 @@ PLUGIN = 'offback.caldav-clock'
 
 
 class DiscoveryHttpError(ValueError):
-    def __init__(self, status):
+    def __init__(self, status, location=''):
         self.status = status
-        super().__init__(f'CalDAV discovery failed (HTTP {status}). Check URL, username and app password.')
+        self.location = location
+        if 300 <= status < 400:
+            hint = ' The server redirects' + (' to ' + location if location else '') + '; enter that HTTPS endpoint directly.'
+            super().__init__(f'CalDAV discovery failed (HTTP {status}).{hint}')
+        else:
+            super().__init__(f'CalDAV discovery failed (HTTP {status}). Check URL, username and app password.')
 PRINCIPAL = '<d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>'
 HOME = '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-home-set/></d:prop></d:propfind>'
 LIST = '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:displayname/><d:resourcetype/><c:supported-calendar-component-set/></d:prop></d:propfind>'
@@ -80,19 +85,23 @@ def discover(origin, fetch, endpoint=None):
 
 
 def curl_fetch(origin, username, password):
-    if not username or not password or '\n' in username or '\n' in password or '\r' in username or '\r' in password:
+    if not username or not password or re.search('[\x00-\x1f]', username + password):
         raise ValueError('Invalid credentials')
     # --config - takes the secret on stdin, never in argv or shell history.
-    config = 'user = ' + json.dumps(username + ':' + password) + '\n'
+    # Quote and backslash-escape only, as caldav.js curlConfig() does; json.dumps()
+    # would emit \uXXXX for non-ASCII, which curl's config parser does not decode.
+    secret = (username + ':' + password).replace('\\', '\\\\').replace('"', '\\"')
+    config = 'user = "' + secret + '"\n'
     def fetch(url, depth, body):
         safe_url(origin, url)
         with tempfile.TemporaryDirectory(prefix='caldav-setup-') as directory:
             output = Path(directory) / 'response'
-            result = subprocess.run(['curl', '--silent', '--show-error', '--anyauth', '--max-time', '15', '--max-filesize', '2097152', '--config', '-', '-X', 'PROPFIND', '-H', 'Depth: ' + str(depth), '-H', 'Content-Type: application/xml', '--data-binary', body, '--output', str(output), '--write-out', '%{http_code}', url], input=config, text=True, capture_output=True, timeout=18)
-            if result.returncode or result.stdout.strip() != '207':
-                if result.returncode == 0 and re.fullmatch(r'\d{3}', result.stdout.strip()):
-                    raise DiscoveryHttpError(int(result.stdout.strip()))
-                raise ValueError('CalDAV discovery failed (HTTP ' + result.stdout.strip()[:3] + ', curl exit ' + str(result.returncode) + '). Check URL, username and app password.')
+            result = subprocess.run(['curl', '--silent', '--show-error', '--anyauth', '--max-time', '15', '--max-filesize', '2097152', '--config', '-', '-X', 'PROPFIND', '-H', 'Depth: ' + str(depth), '-H', 'Content-Type: application/xml', '--data-binary', body, '--output', str(output), '--write-out', '%{http_code} %{redirect_url}', url], input=config, text=True, capture_output=True, timeout=18)
+            status, _, location = result.stdout.strip().partition(' ')
+            if result.returncode or status != '207':
+                if result.returncode == 0 and re.fullmatch(r'\d{3}', status):
+                    raise DiscoveryHttpError(int(status), location.strip())
+                raise ValueError('CalDAV discovery failed (HTTP ' + status[:3] + ', curl exit ' + str(result.returncode) + '). Check URL, username and app password.')
             if output.stat().st_size > 2 * 1024 * 1024:
                 raise ValueError('DAV response too large')
             return output.read_text()
@@ -171,12 +180,25 @@ def save(shell, credential, origin, username, password, urls, circled, link=None
         safe_url(origin, url)
     entry.update(caldavCalendarUrls=urls, caldavCircledCalendars=circled, circleColor='calendar')
     entry.update(link or {})
+    existed = credential.exists()
     private_json(credential, {'origin': origin, 'username': username, 'password': password})
-    write_shell(shell, data)
+    try:
+        write_shell(shell, data)
+    except BaseException:
+        # Do not leave a secret on disk that no settings entry references.
+        if not existed:
+            try:
+                credential.unlink()
+            except OSError:
+                pass
+        raise
 
 
 def write_shell(shell, data):
     # Preserve existing shell.json mode; never place credentials here.
+    # os.replace() on a symlink would detach a dotfiles-managed shell.json.
+    if shell.is_symlink() or not shell.is_file():
+        raise ValueError('Refusing to replace a non-regular shell.json')
     mode = shell.stat().st_mode & 0o777
     fd, temp = tempfile.mkstemp(prefix='.shell-caldav-', dir=shell.parent)
     try:
