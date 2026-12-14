@@ -146,7 +146,7 @@ The manifest retains `omarchy.clonedFrom: omarchy.clock`. See [LICENSE](LICENSE)
 
 ## Development
 
-`BarWidget.qml` draws the bar clock; `Panel.qml` renders the popup; `Service.qml` polls; `EventsModel.js` groups events; `caldav-transport.js` manages transport/cache/credentials; `caldav.js` parses DAV; `ical.js` parses events. See [design](docs/design.md).
+`BarWidget.qml` draws the bar clock; `Panel.qml` renders the popup and dispatches date clicks; `Service.qml` polls and serializes worker requests; `EventSession.qml` and `EventView.qml` hold the day view and editor; `EventsModel.js` groups events; `caldav-transport.js` manages transport/cache/credentials and conditional writes; `event-editor.js` validates and serializes single events; `caldav.js` parses DAV; `ical.js` parses events. See [design](docs/design.md).
 
 ```sh
 node --test tests/*.test.js
@@ -157,4 +157,4 @@ omarchy plugin validate .
 omarchy agent look plugin .
 ```
 
-Run the suites with `HOME`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME` and `TMPDIR` pointing outside this folder; test code writes snapshots and caches, and stray scratch that contains a symlink makes `omarchy plugin validate` fail. `tests/smoke/run.sh` drives sync, a native create and the cache reset against a mock worker in a temp config directory, and prints `smoke: passed`.
+Run the suites with `HOME`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME` and `TMPDIR` pointing outside this folder; test code writes snapshots and caches, and stray scratch that contains a symlink makes `omarchy plugin validate` fail. `tests/smoke/run.sh` drives sync, a native create and the cache reset against a mock worker in a temp config directory, and prints `smoke: passed`. `tests/real-write-check.py` exercises the write path against a real server; it needs a writable and a read-only collection and `--yes`, because it creates and deletes a live event.

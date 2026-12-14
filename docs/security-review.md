@@ -1,6 +1,6 @@
 # CalDAV Clock security review
 
-The shell starts a separate Node worker for CalDAV transport and parsing. This document describes current protections and residual risks; it is not an audit of the server, DNS, external launcher, or installed shell components.
+The shell starts a separate Node worker that reads CalDAV collections and, since 1.1.0, rewrites single events through the same origin-pinned transport. This document describes current protections and residual risks; it is not an audit of the server, DNS, external launcher, or installed shell components.
 
 | Area | Current protection | Remaining limitation |
 | --- | --- | --- |
@@ -11,8 +11,21 @@ The shell starts a separate Node worker for CalDAV transport and parsing. This d
 | Cache | `caldav-transport.js` validates snapshot schema, event fields/counts, time window and pinned-origin URLs before ctag reuse. `EventsModel.js` uses prototype-safe date maps. | A local writer who can forge a fully valid snapshot and matching ctag can influence displayed events; a ctag is a freshness hint, not authentication. Protect the cache directory. |
 | Display and click-through | `EventsModel.js` neutralizes tooltip text; `Panel.qml` checks calendar colour syntax, validates the date key and builds an HTTPS day URL from configured settings. No event title becomes a command argument. | A settings writer can select the destination of `caldavDayUrlTemplate`; its origin is not pinned to the credential origin. The external launcher and shell components are outside this review. |
 | Process trust | Shell and worker use argument arrays, without shell interpolation of event data or secrets in process argv. Curl does not follow redirects. | PATH can substitute `node` or `curl`; replacing the plugin's JS gives the same-user attacker code execution. Review and pin deployed commits. |
+| Write transport | Edits reuse the pinned-origin worker and the configured collection list. `update`/`delete` GET first, require strong ETags on both sides, and send `If-Match`; `create` sends `If-None-Match: *`. Requests travel over stdin, so drafts, UIDs and hrefs never enter argv. | The GET-then-PUT window is not atomic; a write that races another client is caught by the conditional request but a retry is the user's decision. Servers that issue weak or missing ETags cannot be edited at all. |
+| Event serialization | `event-editor.js` only rewrites the direct properties of one unambiguous `VEVENT`, keeps every other physical line, and refuses series, invitations, floating times, embedded `VTIMEZONE`, cancelled events, duplicate properties and mismatched UIDs. Text is length-capped and control characters are rejected. | The parser is line-oriented, not a full iCalendar model: a file that fits the accepted shape is rewritten even if it carries properties the plugin does not understand, and those are preserved verbatim. |
+| Destructive action | `delete` requires `confirmed: true`, which the UI sets only after an explicit confirmation step, plus a fresh strong ETag and `If-Match`. | There is no undo in the plugin. Recovery depends on the server's trash or backup, and a confirmed delete of the wrong event is a user-visible data loss. |
+| Draft state | The draft lives in `EventSession.qml`, outside the popup loader, and survives closing the popup. `conflict`, `transport` and `weak-etag` lock the form so it cannot be retried blindly. | A shell restart or crash discards the draft; the session is not persisted anywhere. |
 
-Regression coverage includes private-address refusal (the security tests use loopback and private addresses exclusively as rejected inputs), ctag/cache validation, malformed DAV and ICS limits, and transport cleanup. Run `node --test tests/*.test.js` after changes.
+Regression coverage includes private-address refusal (the security tests use loopback and private addresses exclusively as rejected inputs), ctag/cache validation, malformed DAV and ICS limits, transport cleanup, and editor validation and serialization. The conditional write path is covered against a mock transport: read-only refusal, `If-None-Match: *` creation, ETag conflicts and the delete confirmation gate. Run `node --test tests/*.test.js` after changes; `tests/smoke/run.sh` exercises sync, a native create and the cache reset offscreen.
+
+Writing to a real account is not automated, because it needs live credentials and a writable collection. `tests/real-write-check.py` runs the whole sequence — create, sync, load, update, an external edit by another client, the resulting ETag conflict, the delete confirmation gate, read-only refusal and a confirmed delete — against a throwaway event it removes again. Run it after any change to `event-editor.js` or to the conditional request logic:
+
+```
+python3 tests/real-write-check.py --yes --calendar <writable collection> \
+  --readonly <read-only collection> --date <YYYY-MM-DD>
+```
+
+It writes to a live calendar, so the calendar and a date are required arguments and nothing happens without `--yes`.
 
 ## CalDAV interoperability
 
