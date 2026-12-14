@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "offback.caldav-clock",
   "name": "CalDAV Clock",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "offback",
   "license": "MIT",
   "description": "An Omarchy clock whose calendar popup shows your CalDAV calendars.",
@@ -101,7 +101,7 @@
         "type": "string",
         "label": "CalDAV day URL",
         "defaultValue": "",
-        "description": "Optional HTTPS URL with {date} placeholder for opening a CalDAV day."
+        "description": "HTTPS web calendar link with one {date} (YYYY-MM-DD). Blank disables date clicks."
       }
     ]
   }

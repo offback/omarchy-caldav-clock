@@ -26,6 +26,16 @@ After installing and enabling the plugin, run `python3 setup.py` from this repos
 
 For manual setup or troubleshooting, follow the steps below.
 
+## Open a date in a web calendar
+
+During setup, or later with `python3 setup.py --links-only`, choose where date clicks go. The links-only option skips discovery and never asks for or changes credentials. Run `omarchy restart shell` after saving.
+
+1. Open a day in your web calendar. Copy the HTTPS URL and replace the `YYYY-MM-DD` date with `{date}`. For example: `https://calendar.example.org/day?date={date}`. Use exactly one placeholder. Do not include passwords, tokens or private share links: this URL is stored in shell settings.
+2. Choose `app` (Omarchy web app, requires a supported Chromium-based browser) or `browser` (default browser). Confirm to save. Every date opens, even if it has no events. Your web calendar handles sign-in and editing; the clock itself remains read-only.
+3. Press Enter at the URL prompt to keep existing settings, or enter `-` to disable clicks. Without a valid link, dates still show tooltips but no hand cursor.
+
+CalDAV doesn't specify a web interface. The web calendar can be hosted separately from your DAV server. If your provider doesn't have date links, leave clicks disabled or use a separate web client that supports them. For collection paths containing `/remote.php/dav/`, setup offers an optional `nextcloud` shortcut (e.g. `https://cloud.example.org/index.php/apps/calendar/timeGridDay/{date}`). Check the suggested path against your installation or paste your own template. No provider is selected automatically.
+
 ## Quick start
 
 1. Discover calendar collection URLs (not `.ics` event URLs). Replace `<host>` and `<user>`; curl prompts for the password. First ask the server root (or `https://<host>/.well-known/caldav`) for `current-user-principal`; then ask that principal for `calendar-home-set`. Use the returned hrefs as the next URL (prepend `https://<host>` to a path-only href):

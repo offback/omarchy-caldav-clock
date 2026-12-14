@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Interactive CalDAV discovery and private clock configuration."""
+import argparse
 import getpass
 import json
 import os
@@ -115,18 +116,64 @@ def private_json(path, data):
             os.unlink(temp)
 
 
-def save(shell, credential, origin, username, password, urls, circled):
+def choose_link(urls):
+    print('Optional: open any date in a web calendar. Use its HTTPS day URL, not a DAV collection.')
+    base, marker, _ = (urls[0] if urls else '').partition('/remote.php/dav/')
+    if marker:
+        suggestion = base + '/index.php/apps/calendar/timeGridDay/{date}'
+        print('For Nextcloud Calendar, type nextcloud to use: ' + suggestion)
+    link = input('Day URL with {date} (Enter keeps current settings, - disables): ').strip()
+    if marker and link.lower() == 'nextcloud':
+        link = suggestion
+    if not link:
+        return {}
+    if link == '-':
+        return {'openAction': 'none', 'caldavDayUrlTemplate': ''}
+    match = re.fullmatch(r'https://(?:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\[[a-fA-F0-9:]+\])(?::([0-9]{1,5}))?/[^\s{}\\\x00-\x1f\x7f]*\{date\}[^\s{}\\\x00-\x1f\x7f]*', link)
+    if not match or (match[1] and not 1 <= int(match[1]) <= 65535):
+        raise ValueError('Use an HTTPS web calendar URL with exactly one {date} after the hostname and no credentials')
+    urlsplit(link)  # Validate bracketed IPv6 literals beyond the character allowlist.
+    action = input('Launch in app or browser [app]: ').strip().lower() or 'app'
+    if action not in ('app', 'browser'):
+        raise ValueError('Choose app or browser')
+    print(f'Open dates in {action}: {link}')
+    return {'caldavDayUrlTemplate': link, 'openAction': action}
+
+
+def read_clock(shell):
     data = json.loads(shell.read_text())
     layout = data['bar']['layout']
     entries = [item for section in layout.values() if isinstance(section, list) for item in section if isinstance(item, dict) and item.get('id') == PLUGIN]
     if len(entries) != 1:
         raise ValueError('Install and enable the clock plugin first; expected exactly one clock entry in shell.json')
+    return data, entries[0]
+
+
+def configure_links(shell):
+    _, entry = read_clock(shell)
+    link = choose_link(entry.get('caldavCalendarUrls', []))
+    if not link or input('Update date clicks in shell.json? [y/N] ').strip().lower() != 'y':
+        print('Nothing written.')
+        return
+    data, entry = read_clock(shell)
+    entry.update(link)
+    write_shell(shell, data)
+    print('Saved. Run: omarchy restart shell')
+
+
+def save(shell, credential, origin, username, password, urls, circled, link=None):
+    data, entry = read_clock(shell)
     if not urls or len(urls) > 16 or not set(circled).issubset(urls):
         raise ValueError('Choose 1–16 calendars and circle only selected calendars')
     for url in urls:
         safe_url(origin, url)
-    entries[0].update(caldavCalendarUrls=urls, caldavCircledCalendars=circled, circleColor='calendar')
+    entry.update(caldavCalendarUrls=urls, caldavCircledCalendars=circled, circleColor='calendar')
+    entry.update(link or {})
     private_json(credential, {'origin': origin, 'username': username, 'password': password})
+    write_shell(shell, data)
+
+
+def write_shell(shell, data):
     # Preserve existing shell.json mode; never place credentials here.
     mode = shell.stat().st_mode & 0o777
     fd, temp = tempfile.mkstemp(prefix='.shell-caldav-', dir=shell.parent)
@@ -141,12 +188,14 @@ def save(shell, credential, origin, username, password, urls, circled):
             os.unlink(temp)
 
 
-def main():
+def main(links_only=False):
     shell = Path.home() / '.config/omarchy/shell.json'
     credential = Path.home() / '.config/omarchy/omarchy-caldav-clock/caldav.json'
     print('CalDAV Clock setup — no changes until you confirm. Press Ctrl-C to cancel.')
     if not shell.is_file():
         raise ValueError('Missing ~/.config/omarchy/shell.json; install the plugin first')
+    if links_only:
+        return configure_links(shell)
     endpoint = input('CalDAV URL (server root or DAV endpoint, e.g. https://cloud.example.com/dav/): ').strip()
     parts = urlsplit(endpoint)
     if parts.scheme != 'https' or not parts.hostname or parts.query or parts.fragment or parts.username or parts.password or re.search(r'[\x00-\x1f\x7f]', endpoint):
@@ -178,16 +227,19 @@ def main():
         raise ValueError('Circled calendars must also be synced')
     urls = [calendars[n - 1][1] for n in selected]
     rings = [calendars[n - 1][1] for n in circled]
+    link = choose_link(urls)
     if input(f'Write {len(urls)} calendars to shell.json and private credentials to caldav.json? [y/N] ').strip().lower() != 'y':
         print('Cancelled; nothing written.')
         return
-    save(shell, credential, origin, username, password, urls, rings)
+    save(shell, credential, origin, username, password, urls, rings, link)
     print('Saved. Run: omarchy restart shell')
 
 
 if __name__ == '__main__':
     try:
-        main()
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument('--links-only', action='store_true', help='configure date clicks without DAV discovery or credentials')
+        main(parser.parse_args().links_only)
     except (ValueError, OSError, KeyError, json.JSONDecodeError, subprocess.TimeoutExpired, ET.ParseError) as error:
         print('Setup failed: ' + str(error).replace('\n', ' ')[:240], file=__import__('sys').stderr)
         raise SystemExit(1)

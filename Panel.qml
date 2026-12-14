@@ -141,14 +141,35 @@ Panel {
     return Commons.Color.accent
   }
 
-  function openDay(dateKey, events) {
-    if (openAction === "none" || !service) return
-    if (!Array.isArray(events) || !events.length) return
-    var template = String(setting("caldavDayUrlTemplate", ""))
-    if (!/^https:\/\/[^\s@/#?]+\/[^\s]*\{date\}[^\s]*$/.test(template) || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return
-    var url = template.replace("{date}", dateKey)
+  function openDay(dateKey) {
+    var url = dayUrl(dateKey)
+    if (!url) return
     if (openAction === "app") Quickshell.execDetached(["omarchy-launch-webapp", url])
     else Qt.openUrlExternally(url)
+  }
+
+  function dayUrl(dateKey) {
+    if (openAction === "none" || !service || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return ""
+    var template = String(setting("caldavDayUrlTemplate", ""))
+    var match = /^https:\/\/(?:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\[([a-fA-F0-9:]+)\])(?::([0-9]{1,5}))?\/[^\s{}\\\x00-\x1f\x7f]*\{date\}[^\s{}\\\x00-\x1f\x7f]*$/.exec(template)
+    if (!match || (match[2] && (+match[2] < 1 || +match[2] > 65535))) return ""
+    if (match[1] && !validIPv6(match[1])) return ""
+    return template.replace("{date}", dateKey)
+  }
+
+  function validIPv6(address) {
+    var sides = address.split("::")
+    if (sides.length > 2) return false
+    var count = 0
+    for (var i = 0; i < sides.length; i++) {
+      if (!sides[i]) continue
+      var groups = sides[i].split(":")
+      for (var j = 0; j < groups.length; j++) {
+        if (!/^[a-fA-F0-9]{1,4}$/.test(groups[j])) return false
+      }
+      count += groups.length
+    }
+    return sides.length === 2 ? count < 8 : count === 8
   }
 
   function tooltipForDay(events) {
@@ -703,7 +724,7 @@ Panel {
                       readonly property bool hasEvents: dayEvents.length > 0
                       readonly property bool isCircled: EventsModel.hasCircledEvent(dayEvents)
                       readonly property color ringColor: root.circleColorFor(dayEvents)
-                      readonly property bool clickable: root.openAction !== "none"
+                      readonly property bool clickable: root.dayUrl(modelData.key) !== ""
 
                       width: root.cellWidth
                       height: root.cellHeight
@@ -774,7 +795,7 @@ Panel {
                         cursorShape: dayCell.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: {
                           if (dayCell.clickable && root.service) {
-                            root.openDay(dayCell.modelData.key, dayCell.dayEvents)
+                            root.openDay(dayCell.modelData.key)
                           }
                         }
 

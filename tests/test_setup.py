@@ -90,6 +90,55 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(cred.stat().st_mode & 0o777, 0o600)
             self.assertEqual(json.loads(cred.read_text())['password'], 'secret')
 
+    def test_setup_saves_independent_web_calendar(self):
+        s = self.module
+        link = 'https://web.example.org/calendar?day={date}'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'home', return_value=Path(tmp)):
+            shell = Path(tmp) / '.config/omarchy/shell.json'
+            shell.parent.mkdir(parents=True)
+            shell.write_text(json.dumps({'bar': {'layout': {'center': [{'id': s.PLUGIN}]}}}))
+            answers = ['https://dav.example.org/dav/', 'u', '', '', link, 'browser', 'y']
+            with patch('builtins.input', side_effect=answers), patch.object(s.getpass, 'getpass', return_value='secret'), \
+                    patch.object(s, 'discover', return_value=[('Work', 'https://dav.example.org/work/')]):
+                s.main()
+            entry = json.loads(shell.read_text())['bar']['layout']['center'][0]
+            self.assertEqual(entry.get('caldavDayUrlTemplate'), link)
+            self.assertEqual(entry['openAction'], 'browser')
+
+    def test_nextcloud_shortcut_is_explicit_and_preserves_subpath(self):
+        with patch('builtins.input', side_effect=['nextcloud', '']):
+            link = self.module.choose_link(['https://cloud.example.org/nc/remote.php/dav/calendars/u/a/'])
+        self.assertEqual(link['caldavDayUrlTemplate'], 'https://cloud.example.org/nc/index.php/apps/calendar/timeGridDay/{date}')
+        with patch('builtins.input', return_value=''):
+            self.assertEqual(self.module.choose_link(['https://dav.example.org/a/']), {})
+        for value in ['nextcloud', 'https://host/day', 'https://u@host/{date}', 'http://host/{date}']:
+            with patch('builtins.input', return_value=value), self.assertRaises(ValueError):
+                self.module.choose_link(['https://dav.example.org/a/'])
+
+    def test_day_link_ipv6(self):
+        for host in ['::1', '2001:db8::', '2001:db8::1', '2001:db8:0:0:0:0:0:1']:
+            link = f'https://[{host}]:8443/{{date}}'
+            with patch('builtins.input', side_effect=[link, '']):
+                self.assertEqual(self.module.choose_link([])['caldavDayUrlTemplate'], link)
+        for host in ['deadbeef', '1:2', '1::2::3', '12345::', '1:2:3:4:5:6:7::8']:
+            with self.subTest(host=host), patch('builtins.input', side_effect=[f'https://[{host}]/{{date}}', '']):
+                with self.assertRaises(ValueError):
+                    self.module.choose_link([])
+
+    def test_links_only_leaves_credentials_and_calendar_selection_alone(self):
+        s = self.module
+        with tempfile.TemporaryDirectory() as tmp:
+            shell = Path(tmp) / 'shell.json'
+            urls = ['https://dav.example.org/a/']
+            entry = {'id': s.PLUGIN, 'caldavCalendarUrls': urls, 'circleColor': 'accent'}
+            shell.write_text(json.dumps({'bar': {'layout': {'center': [entry]}}}))
+            link = 'https://web.example.org/#/day/{date}'
+            with patch('builtins.input', side_effect=[link, '', 'y']):
+                s.configure_links(shell)
+            saved = json.loads(shell.read_text())['bar']['layout']['center'][0]
+            self.assertEqual(saved, dict(entry, openAction='app', caldavDayUrlTemplate=link))
+            self.assertEqual(list(Path(tmp).iterdir()), [shell])
+
     def test_missing_plugin_does_not_write_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             shell, cred = Path(tmp) / 'shell.json', Path(tmp) / 'caldav.json'
