@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "offback.caldav-clock",
   "name": "CalDAV Clock",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "offback",
   "license": "MIT",
   "description": "An Omarchy clock whose calendar popup shows and edits your CalDAV calendars.",

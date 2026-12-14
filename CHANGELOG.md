@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.1 — 2026-12-14
+
+Fixes found by an independent review of 1.1.0.
+
+- Escape dismisses the clock popup again. Opening the day view had blocked every key in the panel; only a focused text field blocks keys now, and the day view itself keeps month shortcuts, settings writes and sync triggers inert.
+- Setup no longer corrupts non-ASCII usernames or app passwords: the curl credential line is quoted and backslash-escaped the same way the worker does it, instead of being JSON-escaped.
+- Setup reports a 3xx from discovery as a redirect with its target, rather than blaming the password. A symlinked `shell.json` is refused before any credentials are sent, and a failed settings write restores the previous credential file instead of leaving new secrets behind.
+- Malformed or cross-origin event hrefs report `invalid-resource` instead of the misleading `transport`, with no request issued.
+- A literal `%` in the plugin path can no longer latch the sync spinner and wedge refresh.
+- Events carrying a UTF-8 BOM, a trailing blank line, or an e-mail alarm (`ACTION:EMAIL`, which legally has `ATTENDEE` and `DURATION` inside `VALARM`) are editable again instead of silently view-only.
+- `weekStartDay`, `birthYear` and `lifeExpectancy` are declared in the manifest schema.
+- Tests: the smoke harness honours the worker's exit status and no longer runs the mock through `env node` recursion; node suites use the system temp dir; new coverage for href classification, BOM/blank-line and e-mail alarms, the focus gate, credential quoting, redirect messaging, symlink refusal and credential rollback.
+
 ## 1.1.0 — 2026-12-14
 
 Native day view and event editor in the clock popup.
