@@ -56,25 +56,38 @@ window = ((day - datetime.timedelta(days=1)).isoformat(), (day + datetime.timede
 checks = []
 
 
+reset_pending = False
+
+
 def worker(payload):
+    global reset_pending
     payload = dict(payload, caldavCircledCategories=[], caldavCircledCalendars=[],
                    caldavCalendarUrls=sorted({args.calendar, args.readonly or args.calendar}))
     proc = subprocess.run(['node', WORKER, '--stdin'], input=json.dumps(payload),
                           capture_output=True, text=True, timeout=180,
                           env=dict(os.environ, XDG_CACHE_HOME=cache))
     try:
-        return json.loads(proc.stdout)
+        result = json.loads(proc.stdout)
     except json.JSONDecodeError:
         return {'ok': False, 'code': 'unparseable', 'raw': proc.stdout[:200], 'stderr': proc.stderr[:200]}
+    # A write reply asks for the snapshot cache to be dropped, exactly as
+    # Service.qml does before its next refresh.
+    if result.get('resetCache'):
+        reset_pending = True
+    return result
 
 
 def sync():
-    return worker({'from': window[0], 'to': window[1]})
+    global reset_pending
+    payload = {'from': window[0], 'to': window[1], 'resetCache': reset_pending}
+    reset_pending = False
+    return worker(payload)
 
 
 def ours(events):
-    return [e for e in events if (e.get('title') or '').startswith('caldav-clock write test')
-            and (e.get('description') or '').startswith('created by tests/real-write-check.py')]
+    # The sync projection carries no description, so match on the exact title
+    # prefix this script writes (TITLE, plus ' updated'/' stale' variants).
+    return [e for e in events if (e.get('title') or '').startswith(TITLE)]
 
 
 def check(name, condition, detail=''):
