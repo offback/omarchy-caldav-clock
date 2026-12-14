@@ -20,6 +20,12 @@ omarchy plugin add https://github.com/offback/omarchy-caldav-clock --enable
 
 Install from this repository URL. Until it is published, install a local checkout instead with `omarchy plugin add /path/to/omarchy-caldav-clock --enable`. The widget lands in the center bar section; click the clock to confirm the calendar panel loads.
 
+## Interactive setup
+
+After installing and enabling the plugin, run `python3 setup.py` from this repository (or its installed plugin directory). Enter the full HTTPS CalDAV URL: a server root if it supports discovery, or the provider's DAV endpoint (including its path). The setup derives the origin for credential pinning; the account/app password is hidden and passed to curl on stdin, not on a command line. The utility discovers the principal, calendar home, and event calendars (trying Nextcloud's `/remote.php/dav/` only if the server root rejects PROPFIND with 405), then lets you choose which to sync and which to circle. It shows the changes and asks before writing. It updates only the plugin entry in `~/.config/omarchy/shell.json`, stores credentials separately in a mode-0600 file, and prints the shell restart command. Use an app password where your server supports one. Discovery requires a public HTTPS server accepted by the clock's origin policy; it does not follow cross-origin redirects. Python 3 is required for setup.
+
+For manual setup or troubleshooting, follow the steps below.
+
 ## Quick start
 
 1. Discover calendar collection URLs (not `.ics` event URLs). Replace `<host>` and `<user>`; curl prompts for the password. First ask the server root (or `https://<host>/.well-known/caldav`) for `current-user-principal`; then ask that principal for `calendar-home-set`. Use the returned hrefs as the next URL (prepend `https://<host>` to a path-only href):

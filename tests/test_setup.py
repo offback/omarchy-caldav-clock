@@ -1,0 +1,99 @@
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('setup_clock', Path(__file__).resolve().parents[1] / 'setup.py')
+
+
+class SetupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.module)
+
+    def test_discover_follows_principal_home_and_lists_only_event_calendars(self):
+        s = self.module
+        def response(href, props):
+            return f'<d:response><d:href>{href}</d:href><d:propstat><d:prop>{props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>'
+        def multi(*entries):
+            return '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' + ''.join(entries) + '</d:multistatus>'
+        pages = [multi(response('/', '<d:current-user-principal><d:href>/principals/u/</d:href></d:current-user-principal>')),
+                 multi(response('/principals/u/', '<c:calendar-home-set><d:href>/cal/u/</d:href></c:calendar-home-set>')),
+                 multi(response('/cal/u/', '<d:resourcetype><d:collection/></d:resourcetype>'),
+                       response('/cal/u/work/', '<d:displayname>Work</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>'),
+                       response('/cal/u/contacts/', '<d:resourcetype><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set>'))]
+        calls = []
+        def fetch(url, depth, body):
+            calls.append((url, depth))
+            return pages.pop(0)
+        self.assertEqual(s.discover('https://cloud.example.com', fetch), [('Work', 'https://cloud.example.com/cal/u/work/')])
+        self.assertEqual(calls, [('https://cloud.example.com/', 0), ('https://cloud.example.com/principals/u/', 0), ('https://cloud.example.com/cal/u/', 1)])
+
+    def test_root_405_tries_nextcloud_dav_endpoint(self):
+        s = self.module
+        calls = []
+        principal = '<d:multistatus xmlns:d="DAV:"><d:response><d:href>/remote.php/dav/</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/principals/users/u/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>'
+        home = '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/principals/users/u/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>/remote.php/dav/calendars/u/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>'
+        calendars = '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/remote.php/dav/calendars/u/work/</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>'
+        def fetch(url, depth, body):
+            calls.append(url)
+            if url == 'https://cloud.example.com/':
+                raise s.DiscoveryHttpError(405)
+            return {'https://cloud.example.com/remote.php/dav/': principal,
+                    'https://cloud.example.com/principals/users/u/': home,
+                    'https://cloud.example.com/remote.php/dav/calendars/u/': calendars}[url]
+        self.assertEqual(s.discover('https://cloud.example.com', fetch), [('https://cloud.example.com/remote.php/dav/calendars/u/work/', 'https://cloud.example.com/remote.php/dav/calendars/u/work/')])
+        self.assertEqual(calls[:2], ['https://cloud.example.com/', 'https://cloud.example.com/remote.php/dav/'])
+
+    def test_explicit_dav_path_is_used_without_nextcloud_fallback(self):
+        s = self.module
+        calls = []
+        def fetch(url, depth, body):
+            calls.append(url)
+            raise s.DiscoveryHttpError(405)
+        with self.assertRaises(s.DiscoveryHttpError):
+            s.discover('https://cloud.example.com', fetch, 'https://cloud.example.com/dav.php/')
+        self.assertEqual(calls, ['https://cloud.example.com/dav.php/'])
+
+    def test_explicit_dav_path_discovers_calendar(self):
+        s = self.module
+        calls = []
+        def multi(props):
+            return '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/dav.php/</d:href><d:propstat><d:prop>' + props + '</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>'
+        pages = [multi('<d:current-user-principal><d:href>/users/u/</d:href></d:current-user-principal>'),
+                 multi('<c:calendar-home-set><d:href>/cal/u/</d:href></c:calendar-home-set>'),
+                 multi('<d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Home</d:displayname>')]
+        def fetch(url, depth, body):
+            calls.append(url)
+            return pages.pop(0)
+        self.assertEqual(s.discover('https://cloud.example.com', fetch, 'https://cloud.example.com/dav.php/'), [('Home', 'https://cloud.example.com/dav.php/')])
+        self.assertEqual(calls, ['https://cloud.example.com/dav.php/', 'https://cloud.example.com/users/u/', 'https://cloud.example.com/cal/u/'])
+
+    def test_discovery_rejects_cross_origin_href(self):
+        xml = '<d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop><d:current-user-principal><d:href>https://evil.example/p/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>'
+        with self.assertRaises(ValueError):
+            self.module.discover('https://cloud.example.com', lambda *_: xml)
+
+    def test_save_merges_entry_and_preserves_other_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shell = Path(tmp) / 'shell.json'
+            cred = Path(tmp) / 'caldav.json'
+            shell.write_text(json.dumps({'bar': {'layout': {'center': [{'id': 'other'}, {'id': 'offback.caldav-clock', 'circleStyle': 'ring'}]}}}))
+            self.module.save(shell, cred, 'https://cloud.example.com', 'u', 'secret', ['https://cloud.example.com/cal/u/work/'], ['https://cloud.example.com/cal/u/work/'])
+            data = json.loads(shell.read_text())
+            self.assertEqual(data['bar']['layout']['center'][0], {'id': 'other'})
+            self.assertEqual(data['bar']['layout']['center'][1]['circleStyle'], 'ring')
+            self.assertEqual(data['bar']['layout']['center'][1]['caldavCalendarUrls'], ['https://cloud.example.com/cal/u/work/'])
+            self.assertEqual(cred.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(cred.read_text())['password'], 'secret')
+
+    def test_missing_plugin_does_not_write_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shell, cred = Path(tmp) / 'shell.json', Path(tmp) / 'caldav.json'
+            shell.write_text('{"bar":{"layout":{"center":[]}}}')
+            with self.assertRaises(ValueError):
+                self.module.save(shell, cred, 'https://cloud.example.com', 'u', 'secret', [], [])
+            self.assertFalse(cred.exists())
