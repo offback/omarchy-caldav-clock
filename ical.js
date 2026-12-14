@@ -174,11 +174,14 @@ function occurrences(start, rule, from, to, opts) {
 }
 function civilKey(ms) { var d = new Date(ms); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0') }
 function keys(start, end, allDay, zone, opts, civil) {
+  // The panel formats timed instants in the host zone, including UTC resources.
+  if (opts.localDays && !allDay) zone = ''
   var local = allDay || !!zone && zone !== 'UTC' && zone !== opts.systemZone && offsetFor(zone, civil.slice(0, 8), opts) !== null
   function key(ms) { var d = new Date(ms); return local ? civilKey(ms + offsetFor(zone, civil.slice(0, 8), opts)) : zone === 'UTC' ? civilKey(ms) : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
   var out = [], a = allDay ? civil.slice(0, 4) + '-' + civil.slice(4, 6) + '-' + civil.slice(6, 8) : key(start)
   var last = allDay ? civilKey(Math.max(start, end - 1)) : key(Math.max(start, end - 1))
-  for (var k = a, i = 0; k <= last && i < MAX_SPAN_DAYS; i++, k = civilKey(Date.parse(k + 'T00:00:00Z') + 86400000)) out.push(k)
+  var limit = MAX_SPAN_DAYS + (opts.localDays && !allDay ? 1 : 0)
+  for (var k = a, i = 0; k <= last && i < limit; i++, k = civilKey(Date.parse(k + 'T00:00:00Z') + 86400000)) out.push(k)
   if (k <= last) throw Error('Event span cap exceeded')
   return out
 }

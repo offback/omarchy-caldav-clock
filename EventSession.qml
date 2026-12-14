@@ -35,7 +35,7 @@ QtObject {
     if (busy || form) return
     back()
     day = key
-    if (!events.length && writable.length) add()
+    if (!service.caldavLoading && !service.caldavError && !events.length && writable.length) add()
   }
   function back() {
     if (busy) return

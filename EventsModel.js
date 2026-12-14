@@ -98,6 +98,12 @@ function weekAnchorsForGrid(weeks) {
   return anchors
 }
 
+// Pad UTC queries so local midnight at either grid edge remains in range.
+function syncWindow(anchors) {
+  return { from: addDaysToKey(anchors[0], -1) + "T00:00:00Z",
+           to: addDaysToKey(anchors[anchors.length - 1], 8) + "T00:00:00Z" }
+}
+
 // Resolve every civil "YYYY-MM-DD" date spanned by an event.
 function eventDateKeys(event, opts) {
   if (!event || typeof event !== "object") return []

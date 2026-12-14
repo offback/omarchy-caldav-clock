@@ -109,7 +109,7 @@ class SetupTests(unittest.TestCase):
         with patch('builtins.input', return_value='native'):
             self.assertEqual(self.module.choose_link([]), {'openAction': 'native'})
         url = 'https://calendar.example.org/{date}'
-        with patch('builtins.input', side_effect=[url, 'native']):
+        with patch('builtins.input', side_effect=[url, '']):
             self.assertEqual(self.module.choose_link([]), {'openAction': 'native', 'caldavDayUrlTemplate': url})
 
     def test_nextcloud_shortcut_is_explicit_and_preserves_subpath(self):
@@ -140,7 +140,7 @@ class SetupTests(unittest.TestCase):
             entry = {'id': s.PLUGIN, 'caldavCalendarUrls': urls, 'circleColor': 'accent'}
             shell.write_text(json.dumps({'bar': {'layout': {'center': [entry]}}}))
             link = 'https://web.example.org/#/day/{date}'
-            with patch('builtins.input', side_effect=[link, '', 'y']):
+            with patch('builtins.input', side_effect=[link, 'app', 'y']):
                 s.configure_links(shell)
             saved = json.loads(shell.read_text())['bar']['layout']['center'][0]
             self.assertEqual(saved, dict(entry, openAction='app', caldavDayUrlTemplate=link))

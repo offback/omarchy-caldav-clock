@@ -315,7 +315,8 @@ function run(options, dependencies) {
   if (options.action !== undefined) return edit(options, calendars, credentials, fetch, dependencies?.cacheFile)
   const categories = Array.isArray(options.caldavCircledCategories) ? options.caldavCircledCategories.filter(x => typeof x === 'string' && x.length < 100).slice(0, 32) : []
   const circled = Array.isArray(options.caldavCircledCalendars) ? options.caldavCircledCalendars.map(validUrl) : []
-  const key = JSON.stringify([from, to, calendars, categories, circled])
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const key = JSON.stringify([from, to, calendars, categories, circled, zone])
   const cache = options.resetCache ? null : readCache(dependencies && dependencies.cacheFile, origin, Date.parse(from), Date.parse(to))
   const previous = cache && cache.key === key ? cache.tags : Object.create(null)
   const snapshots = cache && cache.key === key ? cache.snapshots : Object.create(null)
@@ -347,7 +348,7 @@ function run(options, dependencies) {
       if (performance.now() >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
       safeHref(url, entry.href)
       if (!entry.calendarData) continue
-      const parsed = ical.parse(entry.calendarData, { from, to, systemZone: systemZone(), resolveZoneOffset: intlOffset, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled, deadline })
+      const parsed = ical.parse(entry.calendarData, { from, to, localDays: true, systemZone: systemZone(), resolveZoneOffset: intlOffset, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled, deadline })
       if (!parsed.ok) throw failure(['parse-budget-exceeded', 'timezone-cap-exceeded'].includes(parsed.error) ? parsed.error : 'calendar-failure', 'Invalid calendar event data')
       let href
       try { href = member(url, entry.href) } catch (_) { /* display only */ }
@@ -368,7 +369,7 @@ function run(options, dependencies) {
   try { writeCache({ key, tags, snapshots }, dependencies && dependencies.cacheFile) } catch (_) { /* cache is optional */ }
   const reasonCodes = { 'origin mismatch': 'origin-mismatch', 'timeout': 'timeout', 'bad xml': 'bad-xml', 'response too large': 'response-too-large', 'transport failure': 'transport-failure', 'parse-budget-exceeded': 'parse-budget-exceeded', 'timezone-cap-exceeded': 'timezone-cap-exceeded' }
   const code = errors.some(e => e.reason === 'origin mismatch') ? 'origin-mismatch' : errors.length ? (reasonCodes[errors[0].reason] || (/^http [45]\d\d$/.test(errors[0].reason) ? 'http-error' : 'calendar-failure')) : ''
-  return { ok: true, events: all, errors, code, calendars: sources, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+  return { ok: true, events: all, errors, code, calendars: sources, zone }
 }
 function stdinOptions() {
   const chunk = Buffer.alloc(8192), parts = []

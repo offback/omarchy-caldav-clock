@@ -25,6 +25,18 @@ function fixture(t) {
   }
   return f
 }
+test('late local create stays on selected day after UTC sync and zone changes invalidate cache', t => {
+  const previous = process.env.TZ
+  t.after(() => { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous })
+  process.env.TZ = draft.zone
+  const f = fixture(t)
+  const late = { ...draft, start: '2026-03-08T23:00', end: '2026-03-09T00:00' }
+  assert.ok(f.go('create', { calendarUrl, draft: late }).ok)
+  f.data = f.calls.at(-1).body
+  assert.deepEqual(f.go().events[0].dates, ['2026-03-08'])
+  process.env.TZ = 'UTC'
+  assert.deepEqual(f.go().events[0].dates, ['2026-03-09'])
+})
 test('sync retains resource through cache; fresh GET and surgical update bust cache', t => {
   const f = fixture(t)
   for (let i = 0; i < 2; i++) {

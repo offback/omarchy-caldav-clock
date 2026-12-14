@@ -74,9 +74,8 @@ Item {
     if (caldavLoading) { if (force || _reply) _caldavPending = true; return }
     if (!nodeProbed) { if (!nodeProbe.running) nodeProbe.running = true; return }
     if (!nodeAvailable) { caldavError = "node-missing"; return }
-    var from = _activeAnchors[0] + "T00:00:00Z"
-    var last = _activeAnchors[_activeAnchors.length - 1]
-    var to = new Date(Date.parse(last + "T00:00:00Z") + 7 * 86400000).toISOString()
+    var range = EventsModel.syncWindow(_activeAnchors)
+    var from = range.from, to = range.to
     var windowKey = from + "/" + to
     if (!force && windowKey === _caldavWindow && Date.now() - _caldavLastFetch < refreshIntervalMs) return
     _caldavWindow = windowKey
@@ -164,7 +163,8 @@ Item {
           root.rebuildEventMap()
         }
       } catch (e) { root.caldavError = "CalDAV sync failed; previous events retained" }
-      if (root._caldavPending || (root._activeAnchors.length && root._caldavWindow.indexOf(root._activeAnchors[0] + "T00:00:00Z/") !== 0)) {
+      const current = root._activeAnchors.length ? EventsModel.syncWindow(root._activeAnchors) : null
+      if (root._caldavPending || (current && root._caldavWindow !== current.from + "/" + current.to)) {
         root._caldavPending = false
         Qt.callLater(root.refreshAll)
       }

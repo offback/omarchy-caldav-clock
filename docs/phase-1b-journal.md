@@ -1,3 +1,7 @@
+# Offline verification after 5fae833
+
+Reviewed cc117ec delta and prior scratch fixture; left `.local-check/` unchanged. Reproduced late local UTC events moving to tomorrow, setup defaulting to app with a link, and stale empty-day auto-add during sync. Fixed local timed grouping, zone-keyed snapshots, padded UTC query boundaries, setup and loading/error guard. Red then green. Isolated `.verify-1b/` HOME/TMPDIR/runtime (untracked, exclude both scratch directories): 70 Node, 12 Python, qmlformat parse, 5 QtTest passes including setup/cleanup, offscreen Quickshell mock sync/create/reset passed. No tenant or deployed panel testing. Verify host theme, focus and sizing before release. Local journal only per no-push constraint.
+
 # Phase 1B backend handoff — local journal
 
 Based on cc117ec in feature/native-event-editor. Local only: the shared journal helper pushes, so this entry stays with the worktree. No UI or deployment changes. RED: five initial editor tests failed on the baseline. GREEN after implementation/review: 67 Node and 11 Python tests, qmlformat parse on all six QML files, offscreen PlainText.qml only. Synthetic worker subprocess with mock curl; no server testing. Isolate HOME, TMPDIR and XDG_RUNTIME_DIR inside the worktree for repeat tests (some older sync tests use the default snapshot path).

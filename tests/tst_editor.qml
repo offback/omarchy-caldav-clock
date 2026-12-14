@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import ".."
+import "../EventsModel.js" as Dates
 
 TestCase {
   name: "NativeDay"
@@ -21,7 +22,17 @@ TestCase {
   }
   EventSession { id: session; service: mock; strings: mock }
   EventView { id: view; anchors.fill: parent; session: session }
+  function test_waitForSync() {
+    mock.caldavLoading = true
+    session.show("2028-02-28")
+    verify(!session.form)
+    mock.caldavLoading = false
+    session.back()
+  }
   function test_dates() {
+    const range = Dates.syncWindow(["2028-02-28", "2028-03-06"])
+    compare(range.from, "2028-02-27T00:00:00Z")
+    compare(range.to, "2028-03-14T00:00:00Z")
     const text = view.summary({title:"Trip",calendarName:"Work",allDay:true,
       startsAt:"2028-02-28T00:00:00Z", endsAt:"2028-02-29T00:00:00Z"})
     verify(text.endsWith("2028-02-28 → 2028-02-29"))

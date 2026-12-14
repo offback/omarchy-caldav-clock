@@ -135,7 +135,7 @@ def choose_link(urls):
     if not match or (match[1] and not 1 <= int(match[1]) <= 65535):
         raise ValueError('Use an HTTPS web calendar URL with exactly one {date} after the hostname and no credentials')
     urlsplit(link)  # Validate bracketed IPv6 literals beyond the character allowlist.
-    action = input('Click mode: native, app or browser [app]: ').strip().lower() or 'app'
+    action = input('Click mode: native, app or browser [native]: ').strip().lower() or 'native'
     if action not in ('native', 'app', 'browser'):
         raise ValueError('Choose native, app or browser')
     print(f'Open dates in {action}: {link}')
