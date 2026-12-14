@@ -200,3 +200,30 @@ class SetupTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     self.module.save(shell, cred, 'https://cloud.example.com', 'u', 'secret', urls, urls)
             self.assertFalse(cred.exists())
+
+    def test_write_failure_restores_an_existing_credential(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shell = Path(tmp) / 'shell.json'
+            shell.write_text('{"bar":{"layout":{"center":[{"id":"offback.caldav-clock"}]}}}')
+            cred = Path(tmp) / 'private' / 'caldav.json'
+            cred.parent.mkdir(mode=0o700)
+            cred.write_text('{"origin":"https://old.example.com","username":"u","password":"old"}')
+            urls = ['https://cloud.example.com/remote.php/dav/calendars/u/c/']
+            with patch.object(self.module, 'write_shell', side_effect=OSError('disk full')):
+                with self.assertRaises(OSError):
+                    self.module.save(shell, cred, 'https://cloud.example.com', 'u', 'new', urls, urls)
+            self.assertEqual(json.loads(cred.read_text())['password'], 'old')
+            self.assertEqual(cred.stat().st_mode & 0o777, 0o600)
+
+    def test_symlinked_shell_json_is_refused_before_credentials_are_sent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / '.config/omarchy'
+            config.mkdir(parents=True)
+            real = config / 'real.json'
+            real.write_text('{"bar":{}}')
+            (config / 'shell.json').symlink_to(real)
+            with patch.object(self.module.Path, 'home', staticmethod(lambda: Path(tmp))):
+                with patch.object(self.module, 'input', side_effect=AssertionError('asked for input')):
+                    with self.assertRaises(ValueError):
+                        self.module.main()
+            self.assertEqual(real.read_text(), '{"bar":{}}')

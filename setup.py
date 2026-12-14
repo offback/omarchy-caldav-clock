@@ -21,7 +21,9 @@ class DiscoveryHttpError(ValueError):
         self.status = status
         self.location = location
         if 300 <= status < 400:
-            hint = ' The server redirects' + (' to ' + location if location else '') + '; enter that HTTPS endpoint directly.'
+            # %{redirect_url} is server-supplied; keep only printable URL bytes.
+            shown = re.sub(r'[^\x21-\x7e]', '', location)[:2048]
+            hint = ' The server redirects' + (' to ' + shown if shown else '') + '; enter that HTTPS endpoint directly.'
             super().__init__(f'CalDAV discovery failed (HTTP {status}).{hint}')
         else:
             super().__init__(f'CalDAV discovery failed (HTTP {status}). Check URL, username and app password.')
@@ -180,17 +182,21 @@ def save(shell, credential, origin, username, password, urls, circled, link=None
         safe_url(origin, url)
     entry.update(caldavCalendarUrls=urls, caldavCircledCalendars=circled, circleColor='calendar')
     entry.update(link or {})
-    existed = credential.exists()
+    previous = credential.read_bytes() if credential.exists() else None
     private_json(credential, {'origin': origin, 'username': username, 'password': password})
     try:
         write_shell(shell, data)
     except BaseException:
-        # Do not leave a secret on disk that no settings entry references.
-        if not existed:
-            try:
-                credential.unlink()
-            except OSError:
-                pass
+        # Leave the account exactly as it was: restore the previous secret, or
+        # remove one that no settings entry now references.
+        try:
+            if previous is None:
+                credential.unlink(missing_ok=True)
+            else:
+                credential.write_bytes(previous)
+                os.chmod(credential, 0o600)
+        except OSError:
+            pass
         raise
 
 
@@ -216,8 +222,8 @@ def main(links_only=False):
     shell = Path.home() / '.config/omarchy/shell.json'
     credential = Path.home() / '.config/omarchy/omarchy-caldav-clock/caldav.json'
     print('CalDAV Clock setup — no changes until you confirm. Press Ctrl-C to cancel.')
-    if not shell.is_file():
-        raise ValueError('Missing ~/.config/omarchy/shell.json; install the plugin first')
+    if shell.is_symlink() or not shell.is_file():
+        raise ValueError('Missing or non-regular ~/.config/omarchy/shell.json; install the plugin first')
     if links_only:
         return configure_links(shell)
     endpoint = input('CalDAV URL (server root or DAV endpoint, e.g. https://cloud.example.com/dav/): ').strip()

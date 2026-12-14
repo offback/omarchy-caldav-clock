@@ -354,13 +354,17 @@ Panel {
       // disable Escape, which still has to dismiss the panel.
       blocked: root.editingLife || (!!editor.day && dayView.inputFocused)
       onMoveRequested: function(dx, dy) {
+        if (editor.day) return
         if (dx !== 0) root.moveMonth(dx)
         if (dy !== 0) root.moveYear(dy)
       }
-      onActivateRequested: root.goToToday()
+      onActivateRequested: if (!editor.day) root.goToToday()
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
+        // The day view only gets Escape from this catcher; month shortcuts and
+        // actions that persist settings or hit the network stay in the calendar.
+        if (editor.day) return
         if (t === "[") root.moveMonth(-1)
         else if (t === "]") root.moveMonth(1)
         else if (t === "{") root.moveYear(-1)
