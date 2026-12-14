@@ -5,6 +5,23 @@ function extract(xml, name) {
   var re = new RegExp('<(?:[A-Za-z_][\\w.-]*:)?' + name + '(?:\\s[^<>]*?)?\\s*>([\\s\\S]*?)<\\/(?:[A-Za-z_][\\w.-]*:)?' + name + '\\s*>', 'i')
   var m = re.exec(xml); return m ? decode(m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')).trim() : ''
 }
+function privileges(part) {
+  var rights = { create: false, update: false, delete: false }
+  var blocks = part.match(/<(?:[\w.-]+:)?propstat\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?propstat\s*>/gi) || []
+  for (var block of blocks) {
+    if (!/^HTTP\/\S+\s+200\b/.test(extract(block, 'status'))) continue
+    var set = /<(?:[\w.-]+:)?current-user-privilege-set(?:\s[^<>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?current-user-privilege-set\s*>/i.exec(block)
+    if (!set || /<!/.test(set[1])) continue
+    var grants = set[1].matchAll(/<(?:[\w.-]+:)?privilege\s*>\s*<(?:[\w.-]+:)?(all|write|bind|unbind|write-content)\s*\/?>/gi)
+    for (var grant of grants) {
+      var name = grant[1].toLowerCase(), write = name === 'all' || name === 'write'
+      if (write || name === 'bind') rights.create = true
+      if (write || name === 'unbind') rights.delete = true
+      if (write || name === 'write-content') rights.update = true
+    }
+  }
+  return rights
+}
 function parseMultistatus(xml) {
   if (typeof xml !== 'string' || xml.length > MAX_XML_BYTES || /<!DOCTYPE|<!ENTITY/i.test(xml)) return { ok: false, error: 'Invalid or oversized XML', entries: [] }
   if (/^\s*(?:<\?xml\s[^<>]*\?>\s*)?<(?:[\w.-]+:)?multistatus\b[^<>]*\/\s*>\s*$/i.test(xml)) return { ok: true, error: '', entries: [] }
@@ -23,9 +40,13 @@ function parseMultistatus(xml) {
     if (/<(?:[\w.-]+:)?propstat\b/i.test(part) && !/<(?:[\w.-]+:)?propstat\b[\s\S]*?<(?:[\w.-]+:)?status\s*>\s*HTTP\/\S+\s+2\d\d\b/i.test(part)) continue
     if (!success && /<(?:[\w.-]+:)?status\s*>/i.test(part)) continue
     var href = extract(part, 'href'); if (!href) continue
+    part = part.replace(/<(?:[\w.-]+:)?propstat\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?propstat\s*>/gi, function (block) {
+      return /^HTTP\/\S+\s+2\d\d\b/.test(extract(block, 'status')) ? block : ''
+    })
     var color = extract(part, 'calendar-color')
     var componentSet = /<(?:[\w.-]+:)?supported-calendar-component-set\b/i.test(part)
     entries.push({ href: href, etag: extract(part, 'getetag'), ctag: extract(part, 'getctag'), displayName: extract(part, 'displayname').replace(/<[^>]*>/g, ''), calendarColor: /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/.test(color) ? color.slice(0, 7) : '', supportsEvents: !componentSet || /<(?:[\w.-]+:)?comp\b[^>]*\bname\s*=\s*["']VEVENT["']/i.test(part), calendarData: extract(part, 'calendar-data') })
+    entries[entries.length - 1].rights = privileges(part)
   }
   return { ok: true, error: '', entries: entries }
 }

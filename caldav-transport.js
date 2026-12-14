@@ -9,6 +9,9 @@ const { performance } = require('node:perf_hooks')
 const { spawnSync } = require('node:child_process')
 const dav = require('./caldav.js')
 const ical = require('./ical.js')
+const editor = require('./event-editor.js')
+const { fail } = editor
+const properties = '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/><d:current-user-privilege-set/></d:prop></d:propfind>'
 const MAX = 2 * 1024 * 1024
 const CACHE_MAX = 4 * 1024 * 1024
 const cachePath = () => path.join(os.homedir(), '.cache/omarchy-caldav-clock/caldav-snapshots.json')
@@ -19,8 +22,10 @@ function dateKey(value) {
   const ms = Date.parse(value + 'T00:00:00Z')
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value
 }
-function validEvent(event, from, to) {
-  if (!exact(event, ['key', 'id', 'title', 'circled', 'allDay', 'zoneUnresolved', 'startsAt', 'endsAt', 'startsMs', 'calendarName', 'calendarColor', 'dates'])) return false
+function validEvent(event, from, to, url) {
+  if (!exact(event, ['key', 'id', 'title', 'circled', 'allDay', 'zoneUnresolved', 'startsAt', 'endsAt', 'startsMs', 'calendarName', 'calendarColor', 'dates', 'resource'])) return false
+  const r = event.resource
+  if (r !== null && (!exact(r, ['calendarUrl','href','uid','etag']) || r.calendarUrl !== url || r.uid !== event.id || member(url, r.href) !== r.href || (r.etag !== '' && !strong(r.etag)))) return false
   const bounded = (v, limit) => typeof v === 'string' && v.length <= limit
   if (!bounded(event.key, 512) || ['__proto__', 'constructor', 'prototype'].includes(event.key) || !bounded(event.id, 512) || !bounded(event.title, 140) || !bounded(event.calendarName, 80) ||
       !bounded(event.calendarColor, 7) || !/^(?:|#[0-9a-f]{6})$/.test(event.calendarColor) ||
@@ -49,7 +54,7 @@ function readCache(file = cachePath(), origin, from, to) {
     }
     for (const [url, events] of Object.entries(cache.snapshots)) {
       if (validUrl(url) !== url || originKey(url) !== origin || !Array.isArray(events) || events.length > 500 ||
-          !events.every(event => validEvent(event, from, to))) return null
+          !events.every(event => validEvent(event, from, to, url))) return null
       snapshots[url] = events
     }
     return { key: cache.key, tags, snapshots }
@@ -165,15 +170,26 @@ function scavenge() {
     }
   }
 }
-scavenge()
+if (require.main === module) scavenge()
 let stdinConfigSupported // determined once per process
-function request(url, method, body, config, depth = 1) {
+function request(url, method, body, config, depth = 1, condition) {
+  const resource = ['GET','PUT','DELETE'].includes(method)
+  url = validUrl(url)
+  // Keep URLs and validators out of the process list, including on reads.
+  config += '\nurl = "' + url.replace(/["\\]/g, '\\$&') + '"\n'
+  if (method === 'PUT' || method === 'DELETE') {
+    if (!(method === 'PUT' && condition === 'If-None-Match: *') &&
+        !(condition?.startsWith('If-Match: ') && strong(condition.slice(10)))) fail('weak-etag')
+    config += 'header = "' + condition.replace(/["\\]/g, '\\$&') + '"\n'
+  }
   const dir = fs.mkdtempSync(path.join(tempRoots()[0], tempPrefix))
   const bodyPath = path.join(dir, 'body'), outputPath = path.join(dir, 'response'), configPath = path.join(dir, 'auth')
   try {
     fs.writeFileSync(bodyPath, body, { mode: 0o600, flag: 'wx' })
     function invoke(configArg) {
-      return spawnSync('curl', dav.curlArgs(url, configArg, bodyPath, method, outputPath, depth), { input: configArg === '-' ? config : undefined, encoding: 'utf8', timeout: 18000, maxBuffer: 64 })
+      const args = resource ? ['--silent','--anyauth','--max-time','15','--config',configArg,'-X',method,'--dump-header',path.join(dir,'headers'),'--output',outputPath,'--write-out','%{http_code}'] : dav.curlArgs(url, configArg, bodyPath, method, outputPath, depth).slice(0, -1)
+      if (method === 'PUT') args.push('-H','Content-Type: text/calendar; charset=utf-8','--data-binary','@' + bodyPath)
+      return spawnSync('curl', ['-q','--globoff','--proto','=https','--max-filesize',String(MAX),...args], { input: configArg === '-' ? config : undefined, encoding: 'utf8', timeout: 18000, maxBuffer: 4096 })
     }
     let result
     if (stdinConfigSupported === false) {
@@ -191,9 +207,20 @@ function request(url, method, body, config, depth = 1) {
     }
     const status = (result.stdout || '').trim()
     if (result.error?.code === 'ETIMEDOUT' || result.status === 28) throw Error('timeout')
-    if (/^[45]\d\d$/.test(status)) throw Error('http ' + status)
+    if (/^[345]\d\d$/.test(status)) throw Error('http ' + status)
     if (result.error || result.status !== 0) throw Error('transport failure')
+    if (method === 'PUT' || method === 'DELETE') {
+      if (!['200','204'].includes(status) && !(method === 'PUT' && status === '201')) throw Error('transport failure')
+      return { status }
+    }
     if (fs.statSync(outputPath).size > MAX) throw Error('response too large')
+    if (method === 'GET') {
+      if (status !== '200') throw Error('transport failure')
+      const headers = fs.readFileSync(path.join(dir, 'headers'), 'latin1').trim().split(/\r?\n\r?\n/).pop()
+      const tags = headers.split(/\r?\n/).filter(s => /^etag:/i.test(s))
+      return { etag: tags.length === 1 ? tags[0].slice(5).trim() : '', body: fs.readFileSync(outputPath, 'utf8') }
+    }
+    if (status !== '207') throw Error('bad xml')
     const parsed = dav.parseMultistatus(fs.readFileSync(outputPath, 'utf8'))
     if (!parsed.ok) throw Error('bad xml')
     return parsed.entries
@@ -202,13 +229,81 @@ function request(url, method, body, config, depth = 1) {
 function systemZone() {
   try { return process.env.TZ || fs.realpathSync('/etc/localtime').split('/zoneinfo/')[1] || '' } catch (_) { return process.env.TZ || '' }
 }
+function strong(tag) {
+  return typeof tag === 'string' && /^"[\x21\x23-\x7e]{0,510}"$/.test(tag)
+}
+function member(url, href) {
+  const base = url.endsWith('/') ? url : url + '/'
+  if (typeof href !== 'string' || !href || href.length > 2048 || /\\/.test(href)) fail('invalid-resource')
+  const resolved = safeHref(base, href)
+  if (!resolved.startsWith(base) || resolved.length > 2048 || !/^[^/]+$/.test(resolved.slice(base.length))) fail('invalid-resource')
+  for (const segment of new URL(resolved).pathname.split('/')) {
+    if (/[\x00-\x1f\x7f%/\\?#;]/.test(decodeURIComponent(segment))) fail('invalid-resource')
+  }
+  return resolved
+}
+const messages = {
+  'invalid-resource': 'Select an event in a configured calendar and refresh.',
+  'read-only': 'Write access unavailable. Choose another calendar or use the web calendar.',
+  unsupported: 'This event cannot be edited safely. Use the web calendar.',
+  'weak-etag': 'No strong version tag. Edit in the web calendar instead.',
+  conflict: 'Event changed or disappeared. Keep your draft and reload before merging changes.',
+  'invalid-text': 'Check title, location and description for missing, oversized or invalid text.',
+  'invalid-date': 'Check the date and time format.',
+  'invalid-range': 'End must be after start and within 62 days.',
+  'invalid-zone': 'Use a supported time zone and keep the original event zone.',
+  'ambiguous-time': 'Time skipped or repeated by daylight saving. Choose another time.',
+  confirmation: 'Confirm deletion first.',
+  authorization: 'Check CalDAV sign-in and permissions.',
+  transport: 'Could not verify the result. Refresh before retrying; keep your draft.'
+}
+function edit(options, calendars, credentials, fetch, cacheFile = cachePath()) {
+  const { action, resource, draft } = options
+  const creating = action === 'create'
+  const url = creating ? options.calendarUrl : resource?.calendarUrl
+  const { config, origin } = credentials
+  try {
+    if (!['create','load','update','delete'].includes(action) || !calendars.includes(url) || originKey(url) !== origin ||
+        (!creating && options.calendarUrl !== undefined && options.calendarUrl !== url)) fail('invalid-resource')
+    if (action === 'delete' && options.confirmed !== true) fail('confirmation')
+    const uid = creating ? editor.randomUUID() : resource.uid
+    const href = member(url, creating ? uid + '.ics' : resource.href)
+    if (!creating && (href !== resource.href || typeof uid !== 'string' || !uid || uid.length > 512)) fail('invalid-resource')
+    const metadata = fetch(url, 'PROPFIND', properties, config, 0).find(e => safeHref(url, e.href) === url)
+    const rights = metadata?.supportsEvents === false ? {} : metadata?.rights || {}
+    if (action !== 'load' && rights[action] !== true) fail('read-only')
+    let original, condition = 'If-None-Match: *'
+    if (!creating) {
+      const fresh = fetch(href, 'GET', '', config, 0)
+      if (action !== 'load') {
+        if (!strong(fresh.etag) || !strong(resource.etag)) fail('weak-etag')
+        if (resource.etag !== fresh.etag) fail('conflict')
+      }
+      original = editor.inspect(fresh.body, uid)
+      if (action === 'load') {
+        const etag = strong(fresh.etag) ? fresh.etag : ''
+        return { ok: true, resource: { calendarUrl: url, href, uid, etag }, draft: original.draft,
+          canUpdate: !!etag && rights.update === true, canDelete: !!etag && rights.delete === true }
+      }
+      condition = 'If-Match: ' + fresh.etag
+    }
+    const body = action === 'delete' ? '' : editor.serialize(draft, original, uid)
+    if (Buffer.byteLength(body) > MAX) fail('invalid-text')
+    fetch(href, action === 'delete' ? 'DELETE' : 'PUT', body, config, 0, condition)
+    try { fs.unlinkSync(cacheFile) } catch (_) { /* force refresh even if removal fails */ }
+    return { ok: true, resetCache: true }
+  } catch (e) {
+    const code = e.editorCode || (/^http (404|409|410|412)$/.test(e.message) ? 'conflict' : /^http (401|403)$/.test(e.message) ? 'authorization' : 'transport')
+    return { ok: false, code, error: messages[code] }
+  }
+}
 function run(options, dependencies) {
   const fetch = dependencies && dependencies.request || request
   const urls = options.caldavCalendarUrls
   if (!Array.isArray(urls) || !urls.length || urls.length > 16) throw Error('Configure up to 16 CalDAV calendar URLs')
   const calendars = [...new Set(urls.map(validUrl))]
   const from = options.from, to = options.to
-  const body = dav.reportBody(from, to)
+  const body = options.action === undefined ? dav.reportBody(from, to) : null
   let credentials
   try {
     credentials = dependencies && dependencies.credentials !== undefined ? { origin: pinnedOrigin(dependencies.credentials.origin), config: dependencies.credentials.config } : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-caldav-clock/caldav.json'))
@@ -217,13 +312,14 @@ function run(options, dependencies) {
     throw e
   }
   const { origin, config } = credentials
+  if (options.action !== undefined) return edit(options, calendars, credentials, fetch, dependencies?.cacheFile)
   const categories = Array.isArray(options.caldavCircledCategories) ? options.caldavCircledCategories.filter(x => typeof x === 'string' && x.length < 100).slice(0, 32) : []
   const circled = Array.isArray(options.caldavCircledCalendars) ? options.caldavCircledCalendars.map(validUrl) : []
   const key = JSON.stringify([from, to, calendars, categories, circled])
   const cache = options.resetCache ? null : readCache(dependencies && dependencies.cacheFile, origin, Date.parse(from), Date.parse(to))
   const previous = cache && cache.key === key ? cache.tags : Object.create(null)
   const snapshots = cache && cache.key === key ? cache.snapshots : Object.create(null)
-  const all = [], tags = Object.create(null), errors = []
+  const all = [], tags = Object.create(null), errors = [], sources = []
   let deadline = performance.now() + 2500
   function timedFetch(...args) {
     const start = performance.now()
@@ -236,11 +332,12 @@ function run(options, dependencies) {
     }
     try {
     if (performance.now() >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
-    const listing = timedFetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config)
+    const listing = timedFetch(url, 'PROPFIND', properties, config)
     let metadata = listing.find(e => safeHref(url, e.href) === url)
-    if (!metadata) metadata = timedFetch(url, 'PROPFIND', '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><cs:getctag/><a:calendar-color/><c:supported-calendar-component-set/></d:prop></d:propfind>', config, 0).find(e => safeHref(url, e.href) === url)
+    if (!metadata) metadata = timedFetch(url, 'PROPFIND', properties, config, 0).find(e => safeHref(url, e.href) === url)
     metadata ||= { displayName: '', calendarColor: '', ctag: '', supportsEvents: true }
     if (metadata.supportsEvents === false) continue
+    sources.push({ calendarUrl: url, name: String(metadata.displayName || '').slice(0, 80), rights: metadata.rights || { create: false, update: false, delete: false } })
     const tag = metadata.ctag || ''
     tags[url] = tag
     if (tag && previous[url] === tag && Array.isArray(snapshots[url])) { all.push(...snapshots[url]); continue }
@@ -252,7 +349,12 @@ function run(options, dependencies) {
       if (!entry.calendarData) continue
       const parsed = ical.parse(entry.calendarData, { from, to, systemZone: systemZone(), resolveZoneOffset: intlOffset, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled, deadline })
       if (!parsed.ok) throw failure(['parse-budget-exceeded', 'timezone-cap-exceeded'].includes(parsed.error) ? parsed.error : 'calendar-failure', 'Invalid calendar event data')
-      events.push(...parsed.events)
+      let href
+      try { href = member(url, entry.href) } catch (_) { /* display only */ }
+      for (const event of parsed.events) {
+        event.resource = href ? { calendarUrl: url, href, uid: event.id, etag: strong(entry.etag) ? entry.etag : '' } : null
+        events.push(event)
+      }
       if (events.length > 500) throw Error('Event cap exceeded')
     }
     snapshots[url] = events
@@ -266,11 +368,26 @@ function run(options, dependencies) {
   try { writeCache({ key, tags, snapshots }, dependencies && dependencies.cacheFile) } catch (_) { /* cache is optional */ }
   const reasonCodes = { 'origin mismatch': 'origin-mismatch', 'timeout': 'timeout', 'bad xml': 'bad-xml', 'response too large': 'response-too-large', 'transport failure': 'transport-failure', 'parse-budget-exceeded': 'parse-budget-exceeded', 'timezone-cap-exceeded': 'timezone-cap-exceeded' }
   const code = errors.some(e => e.reason === 'origin mismatch') ? 'origin-mismatch' : errors.length ? (reasonCodes[errors[0].reason] || (/^http [45]\d\d$/.test(errors[0].reason) ? 'http-error' : 'calendar-failure')) : ''
-  return { ok: true, events: all, errors, code }
+  return { ok: true, events: all, errors, code, calendars: sources, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+}
+function stdinOptions() {
+  const chunk = Buffer.alloc(8192), parts = []
+  let size = 0
+  while (size <= MAX) {
+    const n = fs.readSync(0, chunk, 0, chunk.length)
+    const end = chunk.subarray(0, n).indexOf(10)
+    parts.push(Buffer.from(chunk.subarray(0, end < 0 ? n : end)))
+    size += parts.at(-1).length
+    if (!n || end >= 0) break
+  }
+  if (size > MAX) throw Error('Oversized options')
+  return JSON.parse(Buffer.concat(parts).toString('utf8'))
 }
 if (require.main === module) {
   try {
-    const opts = JSON.parse(process.argv[2] || '{}')
+    const stdin = process.argv[2] === '--stdin'
+    const opts = stdin ? stdinOptions() : JSON.parse(process.argv[2] || '{}')
+    if (!stdin && opts.action !== undefined) throw Error('Use stdin')
     if (Buffer.byteLength(process.argv[2] || '') > MAX) throw Error('Oversized options')
     const result = run(opts)
     process.stdout.write(JSON.stringify(result))

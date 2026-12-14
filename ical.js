@@ -6,7 +6,7 @@ var MAX_STEPS = 200000
 var clock = function () { return require('node:perf_hooks').performance.now() }
 function budget(opts) { if (opts.now() >= opts.deadline) throw Error('parse-budget-exceeded') }
 function fail(message) { return { ok: false, error: message, events: [] } }
-function text(v) { return String(v || '').replace(/\\[nN]/g, '\n').replace(/\\([,;\\])/g, '$1') }
+function text(v) { return String(v || '').replace(/\\([nN,;\\])/g, function (_, c) { return /[nN]/.test(c) ? '\n' : c }) }
 function lines(raw) { return raw.replace(/\r\n|\r/g, '\n').replace(/\n[ \t]/g, '').split('\n') }
 function props(block) {
   var out = {}
@@ -191,14 +191,16 @@ function parse(raw, opts) {
     budget(opts)
     opts.timezones = timezoneOffsets(raw)
     budget(opts)
-    var blocks = [], block = null, insideZone = false
+    var blocks = [], block = null, insideZone = false, insideAlarm = false
     lines(raw).forEach(function (line) {
       if (line === 'BEGIN:VTIMEZONE') { insideZone = true; return }
       if (line === 'END:VTIMEZONE') { insideZone = false; return }
       if (insideZone) return
       if (line === 'BEGIN:VEVENT') { if (block) throw Error('Nested VEVENT'); block = []; return }
       if (line === 'END:VEVENT') { if (!block) throw Error('Unbalanced VEVENT'); blocks.push(props(block)); block = null; return }
-      if (block) block.push(line)
+      if (block && /^BEGIN:VALARM$/i.test(line)) { insideAlarm = true; return }
+      if (block && /^END:VALARM$/i.test(line)) { insideAlarm = false; return }
+      if (block && !insideAlarm) block.push(line)
     })
     if (block || !/^BEGIN:VCALENDAR(?:\r?\n)/.test(raw) || !/END:VCALENDAR\s*$/.test(raw)) throw Error('Malformed calendar')
     if (blocks.length > MAX_EVENTS) throw Error('Event cap exceeded')
