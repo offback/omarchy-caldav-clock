@@ -18,7 +18,7 @@ Omarchy with the shell plugin system, Node.js 18+ (`node`) and `curl` (install `
 omarchy plugin add https://github.com/offback/omarchy-caldav-clock --enable
 ```
 
-Install from this repository URL. Until it is published, install a local checkout instead with `omarchy plugin add /path/to/omarchy-caldav-clock --enable`. The widget lands in the center bar section; click the clock to confirm the calendar panel loads.
+Install from this repository URL, or install a local checkout with `omarchy plugin add /path/to/omarchy-caldav-clock --enable`. The widget lands in the center bar section; click the clock to confirm the calendar panel loads.
 
 ## Interactive setup
 
