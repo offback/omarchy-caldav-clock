@@ -105,6 +105,13 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(entry.get('caldavDayUrlTemplate'), link)
             self.assertEqual(entry['openAction'], 'browser')
 
+    def test_native_preserves_optional_web_fallback(self):
+        with patch('builtins.input', return_value='native'):
+            self.assertEqual(self.module.choose_link([]), {'openAction': 'native'})
+        url = 'https://calendar.example.org/{date}'
+        with patch('builtins.input', side_effect=[url, 'native']):
+            self.assertEqual(self.module.choose_link([]), {'openAction': 'native', 'caldavDayUrlTemplate': url})
+
     def test_nextcloud_shortcut_is_explicit_and_preserves_subpath(self):
         with patch('builtins.input', side_effect=['nextcloud', '']):
             link = self.module.choose_link(['https://cloud.example.org/nc/remote.php/dav/calendars/u/a/'])

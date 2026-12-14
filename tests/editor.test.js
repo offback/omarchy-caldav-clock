@@ -87,6 +87,16 @@ test('no writes on stale, unsupported, weak, read-only or unconfirmed delete', t
   assert.equal(f.go('delete', { confirmed: true }).ok, true)
   assert.equal(f.calls.at(-1).method, 'DELETE')
 })
+test('editor rejects text that single line controls cannot round-trip', t => {
+  const f = fixture(t)
+  for (const value of ['SUMMARY:One\\ntwo', 'LOCATION:Hall\\N2', 'SUMMARY:Bad\\qEscape']) {
+    f.data = calendar.replace('SUMMARY:Lunch', value)
+    assert.equal(f.go('load').code, 'unsupported')
+    assert.equal(f.go('delete', { confirmed: true }).code, 'unsupported')
+  }
+  assert.ok(f.calls.every(c => ['PROPFIND','GET'].includes(c.method)))
+})
+
 test('reject out of collection before transport', t => {
   const f = fixture(t)
   for (const h of ['https://other.org/x', calendarUrl+'../b',calendarUrl+'%252f',calendarUrl+'x/y',calendarUrl+'a%5Cb',calendarUrl+'%2e%2e/x',calendarUrl+'a?x']) {

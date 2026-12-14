@@ -122,7 +122,9 @@ def choose_link(urls):
     if marker:
         suggestion = base + '/index.php/apps/calendar/timeGridDay/{date}'
         print('For Nextcloud Calendar, type nextcloud to use: ' + suggestion)
-    link = input('Day URL with {date} (Enter keeps current settings, - disables): ').strip()
+    link = input('Day URL with {date} (Enter keeps settings, native keeps link for right-click, - disables): ').strip()
+    if link.lower() == 'native':
+        return {'openAction': 'native'}
     if marker and link.lower() == 'nextcloud':
         link = suggestion
     if not link:
@@ -133,9 +135,9 @@ def choose_link(urls):
     if not match or (match[1] and not 1 <= int(match[1]) <= 65535):
         raise ValueError('Use an HTTPS web calendar URL with exactly one {date} after the hostname and no credentials')
     urlsplit(link)  # Validate bracketed IPv6 literals beyond the character allowlist.
-    action = input('Launch in app or browser [app]: ').strip().lower() or 'app'
-    if action not in ('app', 'browser'):
-        raise ValueError('Choose app or browser')
+    action = input('Click mode: native, app or browser [app]: ').strip().lower() or 'app'
+    if action not in ('native', 'app', 'browser'):
+        raise ValueError('Choose native, app or browser')
     print(f'Open dates in {action}: {link}')
     return {'caldavDayUrlTemplate': link, 'openAction': action}
 

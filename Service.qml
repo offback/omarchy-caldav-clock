@@ -17,6 +17,10 @@ Item {
   // Events remain visible while a refresh is pending or fails.
   property var eventsByDate: ({})
   property var caldavEvents: []
+  property var calendars: []
+  property string zone: ""
+  property var _reply: null
+  property string _input: ""
   property bool nodeAvailable: false
   property bool nodeProbed: false
   property bool _caldavResetCache: false
@@ -27,7 +31,7 @@ Item {
   onSettingsChanged: {
     _caldavLastFetch = 0
     _caldavResetCache = true
-    if (caldavProcess.running) { _caldavPending = true; return }
+    if (caldavLoading) { _caldavPending = true; return }
     if (active) refreshCaldav()
   }
 
@@ -66,7 +70,8 @@ Item {
   property string _caldavWindow: ""
   property double _caldavLastFetch: 0
   function refreshCaldav(force) {
-    if (!active || caldavProcess.running || !_activeAnchors.length) return
+    if (!active || !_activeAnchors.length) return
+    if (caldavLoading) { if (force || _reply) _caldavPending = true; return }
     if (!nodeProbed) { if (!nodeProbe.running) nodeProbe.running = true; return }
     if (!nodeAvailable) { caldavError = "node-missing"; return }
     var from = _activeAnchors[0] + "T00:00:00Z"
@@ -74,23 +79,31 @@ Item {
     var to = new Date(Date.parse(last + "T00:00:00Z") + 7 * 86400000).toISOString()
     var windowKey = from + "/" + to
     if (!force && windowKey === _caldavWindow && Date.now() - _caldavLastFetch < refreshIntervalMs) return
-    var transportUrl = String(Qt.resolvedUrl("caldav-transport.js"))
-    if (!/^file:\/\/\/.+/.test(transportUrl)) {
-      caldavError = "CalDAV transport path is invalid"
-      return
-    }
-    var transportPath = transportUrl.replace(/^file:\/\//, "")
     _caldavWindow = windowKey
-    caldavLoading = true
-    caldavProcess.command = ["node", transportPath, JSON.stringify({
+    if (startWorker({
       from: from, to: to,
-      caldavCalendarUrls: setting("caldavCalendarUrls", []),
       caldavCircledCategories: setting("caldavCircledCategories", []),
       caldavCircledCalendars: setting("caldavCircledCalendars", []),
       resetCache: _caldavResetCache
-    })]
-    _caldavResetCache = false
+    }, null)) _caldavResetCache = false
+  }
+
+  function edit(request, callback) {
+    if (!active || !nodeAvailable || caldavLoading || !request.action) return false
+    return startWorker(request, callback)
+  }
+
+  function startWorker(request, callback) {
+    const url = String(Qt.resolvedUrl("caldav-transport.js"))
+    if (!url.startsWith("file:///")) { caldavError = "configuration-failure"; return false }
+    request.caldavCalendarUrls = setting("caldavCalendarUrls", [])
+    _input = JSON.stringify(request) + "\n"
+    _reply = callback
+    caldavLoading = true
+    caldavProcess.command = ["node", decodeURIComponent(url.slice(7)), "--stdin"]
+    caldavProcess.stdinEnabled = true
     caldavProcess.running = true
+    return true
   }
 
   Process {
@@ -107,18 +120,44 @@ Item {
 
   Process {
     id: caldavProcess
+    onStarted: {
+      write(root._input)
+      root._input = ""
+      stdinEnabled = false
+    }
     running: false
     command: []
     stdout: StdioCollector { id: caldavOutput; waitForEnd: true }
     stderr: StdioCollector { waitForEnd: true }
     onExited: function(exitCode) {
+      const callback = root._reply
+      root._reply = null
+      root._input = ""
       root.caldavLoading = false
+      var response = null
+      try { response = JSON.parse(caldavOutput.text) } catch (e) {}
+      if (callback) {
+        if (!response || (exitCode !== 0 && response.ok)) response = {ok:false, code:"transport"}
+        if (response.ok && response.resetCache) {
+          root.caldavEvents = []
+          root.rebuildEventMap()
+          root._caldavResetCache = true
+          root._caldavPending = true
+        }
+        if (root._caldavPending) {
+          root._caldavPending = false
+          Qt.callLater(root.refreshAll)
+        }
+        callback(response)
+        return
+      }
       try {
-        var response = JSON.parse(caldavOutput.text)
         if (exitCode !== 0 || !response.ok || !Array.isArray(response.events)) {
           root.caldavError = response.code || "configuration-failure"
         } else {
           root.caldavEvents = response.events
+          root.calendars = response.calendars || []
+          root.zone = response.zone || ""
           root.caldavError = response.code || ""
           root.caldavReady = true
           root._caldavLastFetch = Date.now()
@@ -127,7 +166,7 @@ Item {
       } catch (e) { root.caldavError = "CalDAV sync failed; previous events retained" }
       if (root._caldavPending || (root._activeAnchors.length && root._caldavWindow.indexOf(root._activeAnchors[0] + "T00:00:00Z/") !== 0)) {
         root._caldavPending = false
-        Qt.callLater(function() { root.refreshCaldav(false) })
+        Qt.callLater(root.refreshAll)
       }
     }
   }

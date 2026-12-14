@@ -4,19 +4,27 @@ const vm = require('node:vm')
 const panel = require('node:fs').readFileSync(require.resolve('../Panel.qml'), 'utf8')
 
 // Exercise the panel's real handler; capture desktop calls instead of opening windows.
-function click(openAction, template, date = '2026-12-13') {
+function click(openAction, template, date = '2026-12-13', right = false) {
   const calls = []
-  const scope = { service: {}, openAction, setting: () => template,
+  const scope = { service: {}, openAction, setting: () => template, previewCircledDates: null,
+    editor: { show: key => calls.push('native:' + key) },
     Quickshell: { execDetached: args => calls.push(Array.from(args)) },
     Qt: { openUrlExternally: url => calls.push(url) } }
   vm.runInNewContext(panel.slice(panel.indexOf('function openDay'), panel.indexOf('function tooltipForDay')), scope)
   scope.root = scope
   scope.modelData = { key: date }
   const enabled = vm.runInNewContext(panel.match(/property bool clickable: (.*)/)[1], scope)
-  scope.openDay(date, [])
+  scope.openDay(date, right)
   assert.equal(enabled, calls.length > 0, 'pointer must match launch availability')
   return calls
 }
+
+test('native is default and does not require a web template', () => {
+  assert.deepEqual(click('native', ''), ['native:2026-12-13'])
+  assert.deepEqual(click('native', 'https://host/{date}', undefined, true), ['https://host/2026-12-13'])
+  assert.deepEqual(click('native', 'https://host/{date}'), ['native:2026-12-13'])
+  assert.match(panel, /setting\("openAction", "native"\)/)
+})
 
 test('disabled and invalid links never advertise or launch', () => {
   const url = 'https://calendar.example.org/{date}'

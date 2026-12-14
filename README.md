@@ -26,13 +26,23 @@ After installing and enabling the plugin, run `python3 setup.py` from this repos
 
 For manual setup or troubleshooting, follow the steps below.
 
+## Native day view and editor
+
+New installations use `native`. Left-click an empty date to start an event, or select a populated day to see events and Add. Choose a writable calendar for a new event. Select an event for fresh details; Save updates it in place. Delete requires confirmation. Right-click a date or choose Web for the configured day link. Existing explicit `app`, `browser` and `none` choices still apply.
+
+Use YYYY-MM-DD and 24-hour times in the zone shown. New timed events use the system zone and are stored as UTC. Existing timed events use their stored zone. Skipped and repeated local times are rejected. For all-day events enter the **last included day**; the worker stores the following date as the exclusive end. Maximum duration: 62 days.
+
+The server must report write privileges. Updates and deletes also require a strong ETag. The worker reads the resource again and checks its version before a conditional request; creation uses `If-None-Match: *`. Existing alarms and unrelated properties are preserved. Series, invitations, floating times, embedded VTIMEZONE definitions and other unsupported layouts are view-only. Use your web calendar for these, moves or reminder changes.
+
+Drafts stay in memory across popup closes, not shell restarts. On conflict, copy your changes, discard the draft, refresh and reopen to merge manually. If the outcome is unknown, check the server before entering the event again. Writes are never queued offline. Successful changes clear the snapshot and trigger a refresh.
+
 ## Open a date in a web calendar
 
 During setup, or later with `python3 setup.py --links-only`, choose where date clicks go. The links-only option skips discovery and never asks for or changes credentials. Run `omarchy restart shell` after saving.
 
 1. Open a day in your web calendar. Copy the HTTPS URL and replace the `YYYY-MM-DD` date with `{date}`. For example: `https://calendar.example.org/day?date={date}`. Use exactly one placeholder. Do not include passwords, tokens or private share links: this URL is stored in shell settings.
-2. Choose `app` (Omarchy web app, requires a supported Chromium-based browser) or `browser` (default browser). Confirm to save. Every date opens, even if it has no events. Your web calendar handles sign-in and editing; the clock itself remains read-only.
-3. Press Enter at the URL prompt to keep existing settings, or enter `-` to disable clicks. Without a valid link, dates still show tooltips but no hand cursor.
+2. Choose `native` (web fallback), `app` (Omarchy web app, requires a supported Chromium-based browser) or `browser` (default browser). Confirm to save.
+3. At the URL prompt, Enter keeps existing settings, `native` keeps the existing link but switches left-click to native, and `-` clears the link and disables clicks. Web-only modes require a valid link.
 
 CalDAV doesn't specify a web interface. The web calendar can be hosted separately from your DAV server. If your provider doesn't have date links, leave clicks disabled or use a separate web client that supports them. For collection paths containing `/remote.php/dav/`, setup offers an optional `nextcloud` shortcut (e.g. `https://cloud.example.org/index.php/apps/calendar/timeGridDay/{date}`). Check the suggested path against your installation or paste your own template. No provider is selected automatically.
 
@@ -89,7 +99,7 @@ Settings are fields on the `id: "offback.caldav-clock"` entry in `~/.config/omar
 | --- | --- | --- | --- |
 | `circleStyle` | `handdrawn` / `ring` | `handdrawn` | Hand-drawn loop or geometric ring. |
 | `circleColor` | `accent` / `calendar` | `accent` | Theme accent or calendar colour with accent fallback. |
-| `openAction` | `app` / `browser` / `none` | `app` | Open configured day URL in a web app/browser or disable. |
+| `openAction` | `native` / `app` / `browser` / `none` | `native` | Edit locally, open a web app/browser, or disable clicks. |
 | `weekStartDay` | weekday name or `null` | `null` | Week start; null follows locale. |
 | `birthYear` | integer | `0` | Optional life-progress display. |
 | `lifeExpectancy` | integer | `0` | Optional life-progress span. |

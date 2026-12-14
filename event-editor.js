@@ -107,7 +107,14 @@ function inspect(raw, uid) {
   const a = parseDate(props.DTSTART), b = parseDate(props.DTEND)
   if (a.zone !== b.zone || a.allDay !== b.allDay) unsupported()
   const draft = { start: a.value, end: b.value, zone: a.zone, allDay: a.allDay }
-  for (const [name, field] of Object.entries(fields)) draft[field] = unescape(props[name]?.value || '')
+  for (const [name, field] of Object.entries(fields)) {
+    const encoded = props[name]?.value || ''
+    if (encoded.replace(/\\[nN\\;,]/g, '').includes('\\')) unsupported()
+    const value = unescape(encoded)
+    if (value.length > (field === 'description' ? 32768 : 1024) || value.includes('\t') ||
+        (field !== 'description' && /[\n\u2028\u2029]/.test(value))) unsupported()
+    draft[field] = value
+  }
   dates(draft)
   return { lines, props, insert, draft }
 }
@@ -119,7 +126,7 @@ function serialize(draft, original, uid) {
   for (const [name, field] of Object.entries(fields)) {
     const value = draft[field]
     if (typeof value !== 'string' || value.length > (field === 'description' ? 32768 : 1024) || /[\x00-\x09\x0b-\x1f\x7f\ud800-\udfff]/u.test(value) ||
-        (field !== 'description' && value.includes('\n')) || (field === 'title' && !value.trim())) fail('invalid-text')
+        (field !== 'description' && /[\n\u2028\u2029]/.test(value)) || (field === 'title' && !value.trim())) fail('invalid-text')
     if (value !== old?.[field] && (value || old)) changes[name] = ':' + escape(value)
   }
   changes.DTSTAMP = ':' + stamp(Date.now())

@@ -31,7 +31,7 @@
     "defaults": {
       "circleStyle": "handdrawn",
       "circleColor": "accent",
-      "openAction": "app",
+      "openAction": "native",
       "caldavCalendarUrls": [],
       "caldavCircledCategories": [],
       "caldavCircledCalendars": [],
@@ -68,12 +68,13 @@
         "type": "enum",
         "label": "Click date",
         "options": [
+          "native",
           "app",
           "browser",
           "none"
         ],
-        "defaultValue": "app",
-        "description": "Open the configured day URL in a web app or browser, or disable click-through."
+        "defaultValue": "native",
+        "description": "Use the native editor, launch a web app or browser, or disable clicks. Right-click opens a configured web day link unless disabled."
       },
       {
         "key": "caldavCalendarUrls",
@@ -101,7 +102,7 @@
         "type": "string",
         "label": "CalDAV day URL",
         "defaultValue": "",
-        "description": "HTTPS web calendar link with one {date} (YYYY-MM-DD). Blank disables date clicks."
+        "description": "HTTPS web calendar link with one {date} (YYYY-MM-DD). Blank disables web links, not the native editor."
       }
     ]
   }

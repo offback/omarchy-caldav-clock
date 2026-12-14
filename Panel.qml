@@ -56,8 +56,8 @@ Panel {
     return (v === "calendar") ? v : "accent"
   }
   readonly property string openAction: {
-    var v = String(setting("openAction", "app"))
-    return (v === "app" || v === "browser" || v === "none") ? v : "app"
+    var v = String(setting("openAction", "native"))
+    return (v === "app" || v === "browser" || v === "none") ? v : "native"
   }
 
   readonly property var activeEventsByDate: previewCircledDates !== null
@@ -141,7 +141,19 @@ Panel {
     return Commons.Color.accent
   }
 
-  function openDay(dateKey) {
+  EventSession {
+    id: editor
+    service: root.service
+    strings: stringsProvider
+  }
+
+  readonly property var stringsProvider: strings
+
+  function openDay(dateKey, rightClick) {
+    if (openAction === "native" && rightClick !== true && previewCircledDates === null) {
+      editor.show(dateKey)
+      return
+    }
     var url = dayUrl(dateKey)
     if (!url) return
     if (openAction === "app") Quickshell.execDetached(["omarchy-launch-webapp", url])
@@ -336,9 +348,9 @@ Panel {
       id: keyCatcher
       property alias bornField: bornField
       property alias expectancyField: expectancyField
-      implicitHeight: calendarColumn.implicitHeight
+      implicitHeight: editor.day ? Style.space(560) : calendarColumn.implicitHeight
       anchors.fill: parent
-      blocked: root.editingLife
+      blocked: root.editingLife || !!editor.day
       onMoveRequested: function(dx, dy) {
         if (dx !== 0) root.moveMonth(dx)
         if (dy !== 0) root.moveYear(dy)
@@ -358,8 +370,20 @@ Panel {
         }
       }
 
+      EventView {
+        anchors.fill: parent
+        visible: !!editor.day
+        session: editor
+        foreground: root.contentForeground
+        accent: Commons.Color.accent
+        family: root.contentFontFamily
+        webAvailable: root.dayUrl(editor.day) !== ""
+        onWeb: root.openDay(editor.day, true)
+      }
+
       Flickable {
         id: calendarScroll
+        visible: !editor.day
         anchors.fill: parent
         contentWidth: calendarColumn.width
         contentHeight: calendarColumn.implicitHeight
@@ -724,7 +748,7 @@ Panel {
                       readonly property bool hasEvents: dayEvents.length > 0
                       readonly property bool isCircled: EventsModel.hasCircledEvent(dayEvents)
                       readonly property color ringColor: root.circleColorFor(dayEvents)
-                      readonly property bool clickable: root.dayUrl(modelData.key) !== ""
+                      readonly property bool clickable: (root.openAction === "native" && root.previewCircledDates === null) || root.dayUrl(modelData.key) !== ""
 
                       width: root.cellWidth
                       height: root.cellHeight
@@ -791,11 +815,11 @@ Panel {
                         id: dayMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        acceptedButtons: dayCell.clickable ? Qt.LeftButton : Qt.NoButton
+                        acceptedButtons: (dayCell.clickable ? Qt.LeftButton : Qt.NoButton) | (root.dayUrl(dayCell.modelData.key) ? Qt.RightButton : Qt.NoButton)
                         cursorShape: dayCell.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: {
+                        onClicked: function(mouse) {
                           if (dayCell.clickable && root.service) {
-                            root.openDay(dayCell.modelData.key)
+                            root.openDay(dayCell.modelData.key, mouse.button === Qt.RightButton)
                           }
                         }
 
