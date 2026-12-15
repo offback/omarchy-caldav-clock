@@ -7,6 +7,20 @@ const window = { from: '2026-01-01T00:00:00Z', to: '2026-03-01T00:00:00Z' }
 function calendar(events) { return 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n' + events.join('\r\n') + '\r\nEND:VCALENDAR' }
 function event(uid, body) { return 'BEGIN:VEVENT\r\nUID:' + uid + '\r\n' + body + '\r\nEND:VEVENT' }
 function parse(events, opts = {}) { return ical.parse(calendar(events), { ...window, ...opts }) }
+test('historical daily instances do not consume the output budget or hide unrelated events', () => {
+  const r = parse([
+    event('series', 'DTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY'),
+    event('other', 'DTSTART:20260102T120000Z')
+  ], { to: '2026-01-04T00:00:00Z' })
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual(r.events.map(e => e.id), ['series', 'series', 'series', 'other'])
+  assert.equal(r.events[0].startsAt, '2026-01-01T09:00:00.000Z')
+})
+test('a finite daily series counts past instances but emits only remaining ones', () => {
+  const r = parse([event('finite', 'DTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=733')])
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual(r.events.map(e => e.dates[0]), ['2026-01-01', '2026-01-02'])
+})
 test('large VTIMEZONE rejects by cap quickly, without partial events', () => {
   const zone = n => 'BEGIN:VTIMEZONE\nTZID:Test/Zone\n' + Array.from({ length: n }, () => 'BEGIN:STANDARD\nDTSTART:20200101T000000\nTZOFFSETFROM:+0000\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY\nEND:STANDARD').join('\n') + '\nEND:VTIMEZONE'
   const event = 'BEGIN:VEVENT\nUID:zone\nDTSTART;TZID=Test/Zone:20260101T090000\nEND:VEVENT'
@@ -39,7 +53,7 @@ test('EXDATE and RECURRENCE-ID override retain identity', () => { const r = pars
 test('exclusive DATE DTEND becomes inclusive calendar days', () => { const r = parse([event('a', 'DTSTART;VALUE=DATE:20260103\r\nDTEND;VALUE=DATE:20260106')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events[0].dates, ['2026-01-03', '2026-01-04', '2026-01-05']); assert.equal(r.events[0].endsAt, '2026-01-05T00:00:00Z') })
 test('TZID crossing UTC midnight', () => { const r = parse([event('a', 'DTSTART;TZID=America/New_York:20260106T230000\r\nDURATION:PT2H')], { zoneOffsets: { 'America/New_York': -18000000 } }); assert.equal(r.ok, true, r.error); assert.equal(r.events[0].startsAt, '2026-01-07T04:00:00.000Z'); assert.deepEqual(r.events[0].dates, ['2026-01-06', '2026-01-07']) })
 test('folded escaped TEXT and markup remain neutralized by display path', () => { const r = parse([event('a', 'DTSTART:20260106T100000Z\r\nSUMMARY:<img src=x onerror=alert(1)>\\, team\r\n meeting\r\nCATEGORIES:Circle')], { circledCategories: ['Circle'] }); assert.equal(r.ok, true, r.error); assert.equal(r.events[0].circled, true); assert.match(r.events[0].title, /, teammeeting/); assert.doesNotMatch(eventsModel.safeDisplayText(r.events[0].title), /<img/) })
-test('malicious recurrence fails rather than truncating silently', () => { const r = parse([event('a', 'DTSTART:20260101T100000Z\r\nRRULE:FREQ=DAILY;COUNT=1000')]); assert.equal(r.ok, false); assert.match(r.error, /cap/) })
+test('malicious recurrence fails rather than truncating silently', () => { const r = parse([event('a', 'DTSTART:20260101T100000Z\r\nRRULE:FREQ=DAILY;COUNT=200001')]); assert.equal(r.ok, false); assert.match(r.error, /cap/) })
 test('malformed ICS and unsupported RRULE return errors', () => { assert.equal(ical.parse('BEGIN:VCALENDAR\nBEGIN:VEVENT').ok, false); assert.equal(parse([event('a', 'DTSTART:20260101T100000Z\r\nRRULE:FREQ=MONTHLY;BYSETPOS=1')]).ok, false) })
 test('RDATE and cancelled overrides', () => { const r = parse([event('a', 'DTSTART:20260101T100000Z\r\nRDATE:20260103T100000Z\r\nRRULE:FREQ=DAILY;COUNT=2'), event('a', 'RECURRENCE-ID:20260102T100000Z\r\nDTSTART:20260102T100000Z\r\nSTATUS:CANCELLED')]); assert.equal(r.ok, true, r.error); assert.deepEqual(r.events.map(x => x.dates[0]), ['2026-01-01', '2026-01-03']) })
 test('weekly civil 9am survives spring DST with RDATE, EXDATE and override', () => {

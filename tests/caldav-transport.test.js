@@ -20,13 +20,14 @@ test('PROPFIND ctag and REPORT parse events; unchanged ctag skips REPORT', () =>
     return method === 'PROPFIND' ? [{ href: '/dav/calendar/', ctag: 'v1', supportsEvents: true, displayName: 'Home', calendarColor: '#aabbcc' }] : [{ href: '/dav/calendar/one.ics', calendarData: 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:one\nDTSTART;VALUE=DATE:20261213\nSUMMARY:Test\nCATEGORIES:Important\nEND:VEVENT\nEND:VCALENDAR' }]
   }
   try {
-    const first = transport.run(opts, { credentials: { origin: 'https://example.org', config: 'x' }, request, cacheFile })
+    const credentials = { origin: 'https://example.org', username: 'tester', config: 'x' }
+    const first = transport.run(opts, { credentials, request, cacheFile })
     assert.deepEqual(calls, ['PROPFIND', 'REPORT'])
     assert.equal(first.events[0].circled, true)
     assert.equal(first.events[0].calendarColor, '#aabbcc')
     assert.equal(fs.statSync(cacheFile).mode & 0o777, 0o600)
     calls.length = 0
-    const again = transport.run(opts, { credentials: { origin: 'https://example.org', config: 'x' }, request, cacheFile })
+    const again = transport.run(opts, { credentials, request, cacheFile })
     assert.deepEqual(calls, ['PROPFIND'])
     assert.deepEqual(again.events, first.events)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }

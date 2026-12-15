@@ -13,7 +13,7 @@ const calendar = ['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VEVENT','UID:abc','DTST
 function fixture(t) {
   const dir = fs.mkdtempSync(os.tmpdir() + '/caldav-edit-test-')
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const f = { calls: [], cacheFile: dir + '/cache', credentials: { origin: 'https://example.org', config: 'mock' }, rights: { create: true, update: true, delete: true }, data: calendar, tag: resource.etag,
+  const f = { calls: [], cacheFile: dir + '/cache', credentials: { origin: 'https://example.org', username: 'tester', config: 'mock' }, rights: { create: true, update: true, delete: true }, data: calendar, tag: resource.etag,
     request(url, method, body, config, depth, condition) {
       f.calls.push({ url, method, body, condition })
       if (method === 'PROPFIND') return [{ href: calendarUrl, rights: f.rights, ctag: 'a' }]

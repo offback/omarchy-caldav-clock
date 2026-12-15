@@ -7,7 +7,7 @@ const transport = require('../caldav-transport.js')
 const model = require('../EventsModel.js')
 const url = 'https://example.org/dav/calendar/'
 const opts = { caldavCalendarUrls: [url], from: '2026-12-01T00:00:00Z', to: '2026-12-31T00:00:00Z' }
-const auth = { origin: 'https://example.org', config: 'test' }
+const auth = { username: 'first', origin: 'https://example.org', config: 'test' }
 const raw = 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:real\nDTSTART;VALUE=DATE:20261213\nSUMMARY:Real\nEND:VEVENT\nEND:VCALENDAR'
 function request(calls) {
   return (target, method) => {
@@ -15,6 +15,45 @@ function request(calls) {
     return method === 'PROPFIND' ? [{ href: '/dav/calendar/', ctag: 'v1', supportsEvents: true }] : [{ href: '/dav/calendar/one.ics', calendarData: raw }]
   }
 }
+function snapshot(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-account-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const cacheFile = path.join(dir, 'snapshot.json')
+  const sync = (credentials, fetch) => transport.run(opts, { credentials, request: fetch, cacheFile })
+  assert.equal(sync(auth, request([])).events.length, 1)
+  return sync
+}
+test('a different account with the same collection and ctag must fetch its own events', t => {
+  const sync = snapshot(t), calls = []
+  const result = sync({ ...auth, username: 'second', config: 'second' }, (target, method) => {
+    const entries = request(calls)(target, method)
+    return method === 'REPORT' ? [] : entries
+  })
+  assert.deepEqual(calls, ['PROPFIND', 'REPORT'])
+  assert.deepEqual(result.events, [])
+})
+for (const status of [401, 403]) test(`HTTP ${status} evicts the denied snapshot even on later timeout`, t => {
+  const sync = snapshot(t)
+  const timeout = () => { throw Error('timeout') }
+  assert.equal(sync(auth, timeout).events.length, 1)
+  const result = sync(auth, () => { throw Error('http ' + status) })
+  assert.equal(result.code, 'http-error')
+  assert.equal(result.events.length, 0)
+  assert.equal(sync(auth, timeout).events.length, 0)
+})
+test('a failed cache replacement cannot revive a denied calendar on timeout', t => {
+  const sync = snapshot(t)
+  const rename = t.mock.method(fs, 'renameSync', () => { throw Error('disk full') })
+  assert.equal(sync(auth, () => { throw Error('http 403') }).events.length, 0)
+  rename.mock.restore()
+  assert.equal(sync(auth, () => { throw Error('timeout') }).events.length, 0)
+})
+test('credentials without a known account cannot reuse a snapshot', t => {
+  const sync = snapshot(t)
+  const anonymous = { origin: auth.origin, config: 'mock' }
+  assert.equal(sync(anonymous, request([])).events.length, 1)
+  assert.equal(sync(anonymous, () => { throw Error('timeout') }).events.length, 0)
+})
 test('cache validation is atomic, including URL origin, event shape and window', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-poison-'))
   const file = path.join(dir, 'cache.json')

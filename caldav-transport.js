@@ -2,6 +2,7 @@
 'use strict'
 // One-shot, bounded CalDAV worker. Only non-secret preferences arrive on argv.
 const fs = require('node:fs')
+const { createHash } = require('node:crypto')
 const os = require('node:os')
 const path = require('node:path')
 const net = require('node:net')
@@ -150,7 +151,7 @@ function readCredentials(file) {
     password = result.stdout.replace(/\r?\n$/, '')
   }
   if (typeof password !== 'string' || !password || /[\x00-\x1f]/.test(password)) throw Error('Invalid password')
-  return { origin, config: dav.curlConfig(data.username, password) }
+  return { origin, username: data.username, config: dav.curlConfig(data.username, password) }
 }
 const tempPrefix = 'caldav-clock-dav-'
 const tempName = /^caldav-clock-dav-[A-Za-z0-9]{6}$/
@@ -309,7 +310,7 @@ function run(options, dependencies) {
   const body = options.action === undefined ? dav.reportBody(from, to) : null
   let credentials
   try {
-    credentials = dependencies && dependencies.credentials !== undefined ? { origin: pinnedOrigin(dependencies.credentials.origin), config: dependencies.credentials.config } : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-caldav-clock/caldav.json'))
+    credentials = dependencies && dependencies.credentials !== undefined ? { origin: pinnedOrigin(dependencies.credentials.origin), username: dependencies.credentials.username, config: dependencies.credentials.config } : readCredentials(path.join(os.homedir(), '.config/omarchy/omarchy-caldav-clock/caldav.json'))
   } catch (e) {
     if (e.code) return { ok: false, code: e.code, error: e.message, events: [], errors: [] }
     throw e
@@ -319,8 +320,11 @@ function run(options, dependencies) {
   const categories = Array.isArray(options.caldavCircledCategories) ? options.caldavCircledCategories.filter(x => typeof x === 'string' && x.length < 100).slice(0, 32) : []
   const circled = Array.isArray(options.caldavCircledCalendars) ? options.caldavCircledCalendars.map(validUrl) : []
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const key = JSON.stringify([from, to, calendars, categories, circled, zone])
-  const cache = options.resetCache ? null : readCache(dependencies && dependencies.cacheFile, origin, Date.parse(from), Date.parse(to))
+  // Scope snapshots to the account without persisting login names or password material.
+  const key = createHash('sha256').update(JSON.stringify([
+    origin, credentials.username, from, to, calendars, categories, circled, zone
+  ])).digest('hex')
+  const cache = options.resetCache || !credentials.username ? null : readCache(dependencies && dependencies.cacheFile, origin, Date.parse(from), Date.parse(to))
   const previous = cache && cache.key === key ? cache.tags : Object.create(null)
   const snapshots = cache && cache.key === key ? cache.snapshots : Object.create(null)
   const all = [], tags = Object.create(null), errors = [], sources = []
@@ -336,9 +340,8 @@ function run(options, dependencies) {
     }
     try {
     if (performance.now() >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
-    const listing = timedFetch(url, 'PROPFIND', properties, config)
+    const listing = timedFetch(url, 'PROPFIND', properties, config, 0)
     let metadata = listing.find(e => safeHref(url, e.href) === url)
-    if (!metadata) metadata = timedFetch(url, 'PROPFIND', properties, config, 0).find(e => safeHref(url, e.href) === url)
     metadata ||= { displayName: '', calendarColor: '', ctag: '', supportsEvents: true }
     if (metadata.supportsEvents === false) continue
     sources.push({ calendarUrl: url, name: String(metadata.displayName || '').slice(0, 80), rights: metadata.rights || { create: false, update: false, delete: false } })
@@ -365,11 +368,18 @@ function run(options, dependencies) {
     all.push(...events)
     } catch (e) {
       errors.push({ url, reason: ['parse-budget-exceeded', 'timezone-cap-exceeded'].includes(e.code) ? e.code : /^(?:http [45]\d\d|timeout|bad xml|response too large|transport failure)$/.test(e.message) ? e.message : 'calendar failure' })
+      if (/^http (401|403)$/.test(e.message)) {
+        // Revoke the disk copy first: the replacement may exceed CACHE_MAX or fail.
+        try { fs.unlinkSync(dependencies?.cacheFile ?? cachePath()) } catch (_) { /* still attempt replacement */ }
+        delete snapshots[url]
+        delete tags[url]
+        continue
+      }
       if (Array.isArray(snapshots[url])) all.push(...snapshots[url])
       if (previous[url]) tags[url] = previous[url]
     }
   }
-  try { writeCache({ key, tags, snapshots }, dependencies && dependencies.cacheFile) } catch (_) { /* cache is optional */ }
+  try { if (credentials.username) writeCache({ key, tags, snapshots }, dependencies && dependencies.cacheFile) } catch (_) { /* cache is optional */ }
   const reasonCodes = { 'origin mismatch': 'origin-mismatch', 'timeout': 'timeout', 'bad xml': 'bad-xml', 'response too large': 'response-too-large', 'transport failure': 'transport-failure', 'parse-budget-exceeded': 'parse-budget-exceeded', 'timezone-cap-exceeded': 'timezone-cap-exceeded' }
   const code = errors.some(e => e.reason === 'origin mismatch') ? 'origin-mismatch' : errors.length ? (reasonCodes[errors[0].reason] || (/^http [45]\d\d$/.test(errors[0].reason) ? 'http-error' : 'calendar-failure')) : ''
   return { ok: true, events: all, errors, code, calendars: sources, zone }

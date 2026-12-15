@@ -118,7 +118,7 @@ Importance is a per-calendar allowlist: `caldavCircledCalendars` rings selected 
 
 ## How sync works
 
-The shell polls every 15 minutes; unchanged ctags short-circuit event downloads. A bounded snapshot is stored at `~/.cache/omarchy-caldav-clock/caldav-snapshots.json`. On refresh failure the previous events remain visible and a sync-paused notice appears. The validated cache is only a freshness hint. Servers without the optional Apple-namespaced `calendar-color` use the theme accent; without optional `getctag`, every refresh performs a REPORT. Curl negotiates Basic or Digest authentication from the same `user =` config, so Digest needs no extra plugin setting. There is no push support on any server.
+The shell polls every 15 minutes; unchanged ctags short-circuit event downloads. A bounded snapshot is stored at `~/.cache/omarchy-caldav-clock/caldav-snapshots.json`. Snapshots are scoped to the configured origin and username. A transient refresh failure can show previous events with a sync-paused notice. HTTP 401 or 403 discards the affected calendar’s snapshot. The validated cache is only a freshness hint. Servers without the optional Apple-namespaced `calendar-color` use the theme accent; without optional `getctag`, every refresh performs a REPORT. Curl negotiates Basic or Digest authentication from the same `user =` config, so Digest needs no extra plugin setting. There is no push support on any server.
 
 ## Security
 

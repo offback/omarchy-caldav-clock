@@ -125,7 +125,7 @@ function parseRule(v) {
   if (['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].indexOf(rule.FREQ) < 0) throw Error('Unsupported FREQ')
   if (rule.INTERVAL && (!/^\d+$/.test(rule.INTERVAL) || +rule.INTERVAL < 1)) throw Error('Invalid INTERVAL')
   if (rule.COUNT && (!/^\d+$/.test(rule.COUNT) || +rule.COUNT < 1)) throw Error('Invalid COUNT')
-  if (rule.COUNT && +rule.COUNT > MAX_EVENTS) throw Error('Occurrence cap exceeded')
+  if (rule.COUNT && +rule.COUNT > MAX_STEPS) throw Error('Recurrence count cap exceeded')
   if (rule.WKST && !/^(MO|TU|WE|TH|FR|SA|SU)$/.test(rule.WKST)) throw Error('Invalid WKST')
   if (rule.BYDAY && !rule.BYDAY.split(',').every(function (v) { return /^([+-]?[1-5])?(MO|TU|WE|TH|FR|SA|SU)$/.test(v) })) throw Error('Invalid BYDAY')
   if (rule.BYMONTH && !rule.BYMONTH.split(',').every(function (v) { return /^\d+$/.test(v) && +v >= 1 && +v <= 12 })) throw Error('Invalid BYMONTH')
@@ -154,7 +154,10 @@ function occurrences(start, rule, from, to, opts) {
   var out = [], interval = +(rule.INTERVAL || 1), base = civilMs(start.civil), until = rule.UNTIL ? date({ value: rule.UNTIL, params: {} }, opts) : null
   var day0 = Date.UTC(new Date(base).getUTCFullYear(), new Date(base).getUTCMonth(), new Date(base).getUTCDate()), seen = 0
   var wkst = weekdays.indexOf(rule.WKST || 'MO')
-  for (var step = 0; step < MAX_STEPS; step++) {
+  // Keep interval alignment relative to DTSTART. The caller already includes the
+  // overlap lookback; allow one more day for timezone offsets. COUNT needs history.
+  var firstStep = rule.COUNT ? 0 : Math.max(0, Math.floor((from - base) / 86400000) - 1)
+  for (var step = firstStep; step - firstStep < MAX_STEPS; step++) {
     if ((step & 31) === 0) budget(opts)
     var candidate = day0 + step * 86400000 + (base - day0)
     var civil = civilOf(candidate), instance = date({ value: civil.slice(0, 8) + (start.allDay ? '' : civil.slice(8) + (start.utc ? 'Z' : '')), params: { TZID: start.zone } }, opts)
@@ -165,8 +168,10 @@ function occurrences(start, rule, from, to, opts) {
     var aligned = rule.FREQ === 'DAILY' ? days % interval === 0 : rule.FREQ === 'WEEKLY' ? weekStart % interval === 0 : rule.FREQ === 'MONTHLY' ? monthDiff % interval === 0 : (c.getUTCFullYear() - new Date(base).getUTCFullYear()) % interval === 0
     if (aligned && matches(candidate, base, rule)) {
       seen++
-      if (seen > MAX_EVENTS) throw Error('Occurrence cap exceeded')
-      if (instance.ms >= from && instance.ms < to) out.push(instance)
+      if (instance.ms >= from && instance.ms < to) {
+        if (out.length >= MAX_EVENTS) throw Error('Occurrence cap exceeded')
+        out.push(instance)
+      }
       if (rule.COUNT && seen >= +rule.COUNT) return out
     }
   }

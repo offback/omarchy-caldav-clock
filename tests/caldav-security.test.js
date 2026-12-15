@@ -11,7 +11,7 @@ test('foreign URL is never fetched', () => {
   const foreign = 'https://other.example/dav/'
   const calls = []
   const result = transport.run({ ...opts, caldavCalendarUrls: [url, foreign] }, { credentials: { origin: 'https://example.org', config: 'secret' }, request(target) { calls.push(target); return [] } })
-  assert.deepEqual(calls, [url, url, url])
+  assert.deepEqual(calls, [url, url])
   assert.deepEqual(result.errors, [{ url: foreign, reason: 'origin mismatch' }])
   assert.equal(result.code, 'origin-mismatch')
 })
@@ -30,7 +30,7 @@ test('case and default port match; different port and trailing dot do not', () =
   const calls = []
   const urls = ['https://EXAMPLE.ORG:443/dav/', 'https://example.org:8443/dav/', 'https://example.org./dav/']
   const result = transport.run({ ...opts, caldavCalendarUrls: urls }, { credentials: { origin: 'https://EXAMPLE.org', config: 'secret' }, request(target) { calls.push(target); return [] } })
-  assert.deepEqual(calls, ['https://example.org/dav/', 'https://example.org/dav/', 'https://example.org/dav/'])
+  assert.deepEqual(calls, ['https://example.org/dav/', 'https://example.org/dav/'])
   assert.deepEqual(result.errors.map(e => e.url), ['https://example.org:8443/dav/', 'https://example.org./dav/'])
 })
 

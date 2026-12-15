@@ -24,14 +24,14 @@ test('explicit component-set without VEVENT skips REPORT', () => {
   assert.deepEqual(calls, ['PROPFIND'])
   assert.deepEqual(result.events, [])
 })
-test('child-only Depth 1 falls back to Depth 0 metadata and REPORT', () => {
+test('collection metadata never enumerates members; only the windowed REPORT uses Depth 1', () => {
   const depths = []
   const result = run((target, method, body, config, depth = 1) => {
     depths.push([method, depth])
     if (method === 'REPORT') return [{ href: '/alice/team+ops@(home)/event.ics', calendarData: event }]
     return depth === 1 ? [{ href: '/alice/team+ops@(home)/child.ics' }] : dav.parseMultistatus(xml('<d:displayname>Fallback</d:displayname>')).entries
   })
-  assert.deepEqual(depths, [['PROPFIND', 1], ['PROPFIND', 0], ['REPORT', 1]])
+  assert.deepEqual(depths, [['PROPFIND', 0], ['REPORT', 1]])
   assert.equal(result.events[0].calendarName, 'Fallback')
   assert.ok(dav.curlArgs(url, '-', '/safe/body', 'PROPFIND', '/safe/out', 0).includes('Depth: 0'))
 })
