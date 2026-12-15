@@ -2,7 +2,9 @@
 
 An Omarchy clock whose popup speaks CalDAV—the standard behind Nextcloud, Radicale, Baikal, Fastmail, iCloud and any SabreDAV server—without storing credentials in shell settings.
 
-![Calendar popup preview](preview.png)
+![Calendar popup with rings on circled calendars and quiet dots on the rest](calendar.png)
+
+![Calendar popup with the native event editor](preview.png)
 
 ## Features
 

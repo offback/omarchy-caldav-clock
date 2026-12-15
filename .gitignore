@@ -1,5 +1,6 @@
 *.png
 !preview.png
+!calendar.png
 .DS_Store
 node_modules/
 __pycache__/

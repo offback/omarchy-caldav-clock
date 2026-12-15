@@ -36,8 +36,8 @@ test('sanitized Nextcloud apple calendar colors are extracted, absent color stay
   const xml = fs.readFileSync(path.join(__dirname, 'fixtures/sanitized-props.xml'), 'utf8')
   const parsed = dav.parseMultistatus(xml)
   assert.equal(parsed.ok, true, parsed.error)
-  assert.equal(parsed.entries.find(x => x.href.endsWith('/workdays/')).calendarColor, '#D0746D')
-  assert.equal(parsed.entries.find(x => x.href.endsWith('/personal/')).calendarColor, '')
+  assert.equal(parsed.entries.find(x => x.href.endsWith('/work/')).calendarColor, '#D0746D')
+  assert.equal(parsed.entries.find(x => x.href.endsWith('/home/')).calendarColor, '')
 })
 
 test('cache rejects world-readable or oversized files', () => {
