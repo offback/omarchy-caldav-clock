@@ -8,8 +8,11 @@ function click(openAction, template, date = '2026-12-13', right = false) {
   const calls = []
   const scope = { service: {}, openAction, setting: () => template, previewCircledDates: null,
     editor: { show: key => calls.push('native:' + key) },
-    Quickshell: { execDetached: args => calls.push(Array.from(args)) },
     Qt: { openUrlExternally: url => calls.push(url) } }
+  // QML imports are file-local. Don't let the mock hide a missing panel import.
+  if (/^import Quickshell[ \t]*$/m.test(panel)) {
+    scope.Quickshell = { execDetached: args => calls.push(Array.from(args)) }
+  }
   vm.runInNewContext(panel.slice(panel.indexOf('function openDay'), panel.indexOf('function tooltipForDay')), scope)
   scope.root = scope
   scope.modelData = { key: date }

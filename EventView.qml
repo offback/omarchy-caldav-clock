@@ -35,6 +35,7 @@ Flickable {
     if (!ev) return ""
     // Sync already projects inclusive civil days. Only load returns an exclusive end.
     const heading = (ev.title || s.strings.t("clock.untitled")) + " · " + ev.calendarName + "\n"
+      + (ev.zoneUnresolved ? s.strings.t("clock.zoneUnresolved") + "\n" : "")
     if (ev.allDay) return heading + s.strings.t("clock.allDay") + " · " + ev.startsAt.slice(0,10) + " → " + ev.endsAt.slice(0,10)
     const format = "yyyy-MM-dd HH:mm"
     return heading + Qt.formatDateTime(new Date(ev.startsAt), format) + " → " + Qt.formatDateTime(new Date(ev.endsAt), format)
@@ -107,7 +108,10 @@ Flickable {
     }
     Caption {
       visible: s.service.caldavLoading || !!s.service.caldavError
-      text: s.service.caldavLoading ? s.t("working") : s.strings.t("caldav.error")
+      text: s.service.caldavLoading ? s.t("working")
+        : s.service.caldavError === "response-cap-exceeded" ? s.strings.t("caldav.limit")
+        : s.service.failedResource ? s.strings.t("caldav.partial").arg(s.service.failedResource)
+        : s.strings.t("caldav.error")
     }
     ColumnLayout {
       Layout.fillWidth: true

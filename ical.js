@@ -107,7 +107,7 @@ function date(prop, opts) {
     else {
       var offset = offsetFor(zone, v, opts)
       if (offset === null) { unknownZone = zone !== opts.systemZone; ms = new Date(y, mo - 1, d, h, mi, s).getTime() }
-      else { ms = naive - offset; unknownZone = !opts.timezones[zone] && zone !== opts.systemZone }
+      else ms = naive - offset
     }
   }
   return { ms: ms, allDay: allDay, civil: v.slice(0, 8) + (m[4] ? 'T' + m[4] + m[5] + m[6] : 'T000000'), zone: zone || '', utc: !!m[7], unknownZone: unknownZone, raw: v }
@@ -197,6 +197,7 @@ function parse(raw, opts) {
     var now = opts.now || clock, started = now()
     opts = Object.assign({}, opts, { now: now, deadline: Math.min(opts.deadline === undefined ? Infinity : opts.deadline, started + 1200), transitions: Object.create(null) })
     budget(opts)
+    raw = raw.replace(/^\ufeff/, '')
     opts.timezones = timezoneOffsets(raw)
     budget(opts)
     var blocks = [], block = null, insideZone = false, insideAlarm = false
@@ -221,7 +222,8 @@ function parse(raw, opts) {
       budget(opts)
       if (!first(p, 'UID') || !first(p, 'DTSTART')) throw Error('Missing UID or DTSTART')
       var rid = first(p, 'RECURRENCE-ID')
-      if (rid) overrides[first(p, 'UID').value + '|' + date(rid, opts).civil] = p
+      // RECURRENCE-ID may express the master's local slot in UTC.
+      if (rid) overrides[first(p, 'UID').value + '|' + date(rid, opts).ms] = p
       else masters.push(p)
     })
     var events = [], consumed = {}
@@ -229,17 +231,18 @@ function parse(raw, opts) {
       if (first(p, 'STATUS') && first(p, 'STATUS').value.toUpperCase() === 'CANCELLED') return
       var st = date(first(p, 'DTSTART'), opts), endProp = first(p, 'DTEND'), durProp = first(p, 'DURATION')
       if (endProp && durProp) throw Error('Both DTEND and DURATION')
-      var length = endProp ? civilMs(date(endProp, opts).civil) - civilMs(st.civil) : durProp ? duration(durProp.value) : st.allDay ? 86400000 : 0
+      // DTEND defines an exact elapsed duration for the whole series (RFC 5545 §3.8.5.3).
+      var finish = endProp ? date(endProp, opts) : null
+      var length = finish ? finish.ms - st.ms : durProp ? duration(durProp.value) : st.allDay ? 86400000 : 0
       if (length < 0 || length > MAX_SPAN_DAYS * 86400000) throw Error('Invalid event duration')
       var occurrence = original || st, actual = master ? occurrence.ms : st.ms
-      var endCivil = civilOf(civilMs(master ? occurrence.civil : st.civil) + length)
-      var end = st.allDay ? actual + length : endProp && !master ? date(endProp, opts).ms : master && endProp ? date({ value: endCivil + (st.utc ? 'Z' : ''), params: { TZID: st.zone } }, opts).ms : actual + length
+      var end = actual + length
       if (end <= from || actual >= to) return
       var uid = first(p, 'UID').value, categories = (p.CATEGORIES || []).map(function (x) { return x.value.split(/(?<!\\),/).map(text) }).flat()
       var circles = opts.circledCategories || [], calendars = opts.circledCalendars || []
-      var allDay = st.allDay, startAt = allDay ? occurrence.civil.slice(0, 4) + '-' + occurrence.civil.slice(4, 6) + '-' + occurrence.civil.slice(6, 8) + 'T00:00:00Z' : new Date(actual).toISOString()
+      var allDay = st.allDay, startAt = allDay ? civilKey(actual) + 'T00:00:00Z' : new Date(actual).toISOString()
       var endAt = allDay ? civilKey(Math.max(actual, end - 1)) + 'T00:00:00Z' : new Date(end).toISOString()
-      events.push({ key: 'caldav|' + String(opts.calendarUrl || '') + '|' + uid + '|' + occurrence.civil, id: uid, title: text(first(p, 'SUMMARY') && first(p, 'SUMMARY').value).slice(0, 140), circled: categories.some(function (x) { return circles.indexOf(x) >= 0 }) || calendars.indexOf(opts.calendarUrl) >= 0, allDay: allDay, zoneUnresolved: st.unknownZone || occurrence.unknownZone, startsAt: startAt, endsAt: endAt, startsMs: allDay ? 0 : actual, calendarName: String(opts.calendarName || '').slice(0, 80), calendarColor: /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/.test(opts.calendarColor || '') ? opts.calendarColor.toLowerCase() : '', dates: keys(actual, end, allDay, st.utc ? 'UTC' : st.zone, opts, master ? occurrence.civil : st.civil) })
+      events.push({ key: 'caldav|' + String(opts.calendarUrl || '') + '|' + uid + '|' + occurrence.civil, id: uid, title: text(first(p, 'SUMMARY') && first(p, 'SUMMARY').value).slice(0, 140), circled: categories.some(function (x) { return circles.indexOf(x) >= 0 }) || calendars.indexOf(opts.calendarUrl) >= 0, allDay: allDay, zoneUnresolved: st.unknownZone || occurrence.unknownZone || !!(finish && finish.unknownZone), startsAt: startAt, endsAt: endAt, startsMs: allDay ? 0 : actual, calendarName: String(opts.calendarName || '').slice(0, 80), calendarColor: /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/.test(opts.calendarColor || '') ? opts.calendarColor.toLowerCase() : '', dates: keys(actual, end, allDay, st.utc ? 'UTC' : st.zone, opts, master ? occurrence.civil : st.civil) })
       if (events.length > MAX_EVENTS) throw Error('Occurrence cap exceeded')
     }
     masters.forEach(function (p) {
@@ -248,14 +251,14 @@ function parse(raw, opts) {
       var starts = rule ? occurrences(st, parseRule(rule.value), from - MAX_SPAN_DAYS * 86400000, to, opts) : [st]
       ;(p.RDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { if (starts.length >= MAX_EVENTS) throw Error('Occurrence cap exceeded'); starts.push(date({ value: v, params: r.params }, opts)) }) })
       var excluded = {}
-      ;(p.EXDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { excluded[date({ value: v, params: r.params }, opts).civil] = true }) })
+      ;(p.EXDATE || []).forEach(function (r) { r.value.split(',').forEach(function (v) { excluded[date({ value: v, params: r.params }, opts).ms] = true }) })
       var seen = {}
       starts.forEach(function (s) {
         budget(opts)
         if (seen[s.civil]) return; seen[s.civil] = true
-        var id = uid + '|' + s.civil, override = overrides[id]
+        var id = uid + '|' + s.ms, override = overrides[id]
         if (override) { consumed[id] = true; emit(override, s) }
-        else if (!excluded[s.civil]) emit(p, s, p)
+        else if (!excluded[s.ms]) emit(p, s, p)
       })
     })
     Object.keys(overrides).forEach(function (id) { if (!consumed[id]) emit(overrides[id], date(first(overrides[id], 'RECURRENCE-ID'), opts)) })

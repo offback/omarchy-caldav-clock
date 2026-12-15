@@ -1,4 +1,5 @@
 {
+  "clock.zoneUnresolved": "Time zone unknown — check event time",
   "clock.allDay": "All day",
   "editor.add": "+ Add event",
   "editor.calendar": "Calendar",
@@ -40,7 +41,9 @@
   "clock.untitled": "Untitled event",
   "caldav.setup": "Configure CalDAV calendars and a private 0600 caldav.json credential file",
   "caldav.originMismatch": "A configured calendar URL is on a different server than the credential; it was not contacted",
-  "caldav.error": "CalDAV sync paused; previous events retained",
+  "caldav.error": "Calendar sync incomplete; some events may be missing or out of date",
+  "caldav.limit": "Calendar response exceeded 500 entries. Some events are not shown.",
+  "caldav.partial": "Incomplete calendar sync. Could not load %1",
   "caldav.nodeMissing": "CalDAV needs Node.js",
   "caldav.credentialMissing": "Create ~/.config/omarchy/omarchy-caldav-clock/caldav.json (0600) with origin, username and password or passwordCommand",
   "caldav.credentialUnreadable": "Make the CalDAV credential file readable and valid JSON",

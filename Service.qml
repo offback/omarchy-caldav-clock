@@ -16,7 +16,11 @@ Item {
 
   // Events remain visible while a refresh is pending or fails.
   property var eventsByDate: ({})
-  property var caldavEvents: []
+  // One slot per distinct visible grid, shared by panels on the same month.
+  property var _windows: []
+  property var _inFlight: null
+  property string _accountKey: ""
+  property int _generation: 0
   property var calendars: []
   property string zone: ""
   property var _reply: null
@@ -27,15 +31,21 @@ Item {
   property bool _caldavPending: false
   property bool caldavLoading: false
   property string caldavError: ""
+  property string failedResource: ""
   property bool caldavReady: false
+  property string _syncSettings: ""
   onSettingsChanged: {
-    _caldavLastFetch = 0
+    // Different panels can assign equivalent settings objects to this service.
+    const signature = JSON.stringify([setting("caldavCalendarUrls", []),
+      setting("caldavCircledCategories", []), setting("caldavCircledCalendars", [])])
+    if (signature === _syncSettings) return
+    _syncSettings = signature
+    invalidateWindows()
     _caldavResetCache = true
     if (caldavLoading) { _caldavPending = true; return }
     if (active) refreshCaldav()
   }
 
-  property var _activeAnchors: []
   readonly property int refreshIntervalMs: 15 * 60 * 1000
 
   function setting(name, fallback) {
@@ -46,45 +56,124 @@ Item {
   onActiveChanged: if (active) refreshCaldav()
 
   Component.onCompleted: {
-    if (active) {
+    if (active && !_windows.length) {
       var now = new Date()
       var grid = ClockModel.monthGrid(now.getFullYear(), now.getMonth(), 0, ClockModel.keyForDate(now))
-      _activeAnchors = EventsModel.weekAnchorsForGrid(grid)
-      refreshCaldav()
+      ensureGrid(grid, root)
     }
   }
 
-  function ensureGrid(weeks) {
+  function ensureGrid(weeks, owner) {
     if (!active) return
-    _activeAnchors = EventsModel.weekAnchorsForGrid(weeks)
-    refreshCaldav(false)
+    const anchors = EventsModel.weekAnchorsForGrid(weeks)
+    if (!anchors.length) return
+    const range = EventsModel.syncWindow(anchors)
+    const key = range.from + "/" + range.to
+    const slot = _windows.find(w => w.key === key) || {
+      key: key, range: range, owners: [], events: [], fetched: 0, error: "", queued: false
+    }
+    owner = owner || root
+    // Drop the startup placeholder once a real panel registers.
+    for (const w of _windows) w.owners = w.owners.filter(o => o && o !== root && o !== owner)
+    slot.owners.push(owner)
+    _windows = _windows.filter(w => w !== slot && w.owners.length).concat([slot])
+    rebuildEventMap()
+    if (slot !== _inFlight && Date.now() - slot.fetched >= refreshIntervalMs) slot.queued = true
+    runNext()
+  }
+
+  function releaseGrid(owner) {
+    for (const w of _windows) w.owners = w.owners.filter(o => o && o !== owner)
+    _windows = _windows.filter(w => w.owners.length)
+    rebuildEventMap()
+  }
+
+  function coversDay(day) {
+    return _windows.some(w => w.fetched && day > w.range.from.slice(0, 10)
+      && day < EventsModel.addDaysToKey(w.range.to.slice(0, 10), -1))
+  }
+
+  function invalidateWindows() {
+    _generation++
+    calendars = []
+    for (const w of _windows) {
+      w.events = []
+      w.fetched = 0
+      w.error = ""
+    }
+    rebuildEventMap()
+  }
+
+  function rebuildEventMap() {
+    eventsByDate = EventsModel.buildDateEventMap(_windows.map(w => w.events))
+    caldavReady = _windows.some(w => w.fetched > 0)
+    const failed = _windows.find(w => w.error)
+    failedResource = failed && failed.resource ? failed.resource : ""
+    caldavError = failed ? failed.error : ""
   }
 
   function refreshAll() { refreshCaldav(true) }
-  function refreshIfStale() { refreshCaldav(false) }
-  function rebuildEventMap() {
-    eventsByDate = EventsModel.buildDateEventMap([caldavEvents])
+  function refreshCaldav(force) {
+    if (!active) return
+    for (const w of _windows) {
+      if (force || Date.now() - w.fetched >= refreshIntervalMs) w.queued = true
+    }
+    runNext()
   }
 
-  // CalDAV transport; Node handles timezone-aware iCalendar outside QML.
-  property string _caldavWindow: ""
-  property double _caldavLastFetch: 0
-  function refreshCaldav(force) {
-    if (!active || !_activeAnchors.length) return
-    if (caldavLoading) { if (force || _reply) _caldavPending = true; return }
+  function runNext() {
+    if (!active || caldavLoading) return
+    const slot = _windows.find(w => w.queued)
+    if (!slot) return
     if (!nodeProbed) { if (!nodeProbe.running) nodeProbe.running = true; return }
     if (!nodeAvailable) { caldavError = "node-missing"; return }
-    var range = EventsModel.syncWindow(_activeAnchors)
-    var from = range.from, to = range.to
-    var windowKey = from + "/" + to
-    if (!force && windowKey === _caldavWindow && Date.now() - _caldavLastFetch < refreshIntervalMs) return
-    _caldavWindow = windowKey
+    slot.queued = false
+    slot.generation = _generation
+    _inFlight = slot
     if (startWorker({
-      from: from, to: to,
+      from: slot.range.from, to: slot.range.to,
       caldavCircledCategories: setting("caldavCircledCategories", []),
       caldavCircledCalendars: setting("caldavCircledCalendars", []),
       resetCache: _caldavResetCache
     }, null)) _caldavResetCache = false
+    else _inFlight = null
+  }
+
+  function finishSync(response, exitCode) {
+    const slot = _inFlight
+    _inFlight = null
+    if (!slot || slot.generation !== _generation) return
+    if (response && response.accountKey && _accountKey !== response.accountKey) {
+      if (_accountKey) {
+        invalidateWindows()
+        for (const w of _windows) if (w !== slot) w.queued = true
+      }
+      _accountKey = response.accountKey
+    }
+    // A denial in one window must also revoke cached copies on other bars.
+    const denied = ((response && response.errors) || []).filter(e => /^http (401|403)$/.test(e.reason))
+    if (denied.length) {
+      for (const w of _windows) {
+        w.events = w.events.filter(event => !denied.some(e => event.key.startsWith("caldav|" + e.url + "|")))
+        w.fetched = 0
+        w.error = "http-error"
+        w.resource = ""
+      }
+      calendars = calendars.filter(c => !denied.some(e => e.url === c.calendarUrl))
+      rebuildEventMap()
+    }
+    if (!_windows.includes(slot)) return
+    const valid = exitCode === 0 && response && response.ok && Array.isArray(response.events)
+    slot.error = (response && response.code) || (valid ? "" : "configuration-failure")
+    const problem = response && (response.errors || []).find(e => e.href)
+    slot.resource = problem ? EventsModel.safeDisplayText(problem.href.split("/").pop(), 80) : ""
+    slot.fetched = slot.error ? 0 : Date.now()
+    if (valid) {
+      slot.events = response.events
+      calendars = (response.calendars || []).filter(c => !denied.some(e => e.url === c.calendarUrl))
+      zone = response.zone || ""
+    }
+    rebuildEventMap()
   }
 
   function edit(request, callback) {
@@ -143,36 +232,22 @@ Item {
       if (callback) {
         if (!response || (exitCode !== 0 && response.ok)) response = {ok:false, code:"transport"}
         if (response.ok && response.resetCache) {
-          root.caldavEvents = []
-          root.rebuildEventMap()
+          root.invalidateWindows()
           root._caldavResetCache = true
           root._caldavPending = true
         }
         if (root._caldavPending) {
           root._caldavPending = false
           Qt.callLater(root.refreshAll)
-        }
+        } else Qt.callLater(root.runNext)
         callback(response)
         return
       }
-      try {
-        if (exitCode !== 0 || !response.ok || !Array.isArray(response.events)) {
-          root.caldavError = response.code || "configuration-failure"
-        } else {
-          root.caldavEvents = response.events
-          root.calendars = response.calendars || []
-          root.zone = response.zone || ""
-          root.caldavError = response.code || ""
-          root.caldavReady = true
-          root._caldavLastFetch = Date.now()
-          root.rebuildEventMap()
-        }
-      } catch (e) { root.caldavError = "CalDAV sync failed; previous events retained" }
-      const current = root._activeAnchors.length ? EventsModel.syncWindow(root._activeAnchors) : null
-      if (root._caldavPending || (current && root._caldavWindow !== current.from + "/" + current.to)) {
+      root.finishSync(response, exitCode)
+      if (root._caldavPending) {
         root._caldavPending = false
         Qt.callLater(root.refreshAll)
-      }
+      } else Qt.callLater(root.runNext)
     }
   }
 

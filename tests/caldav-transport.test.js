@@ -62,16 +62,45 @@ test('bad event in one calendar preserves the good calendar', () => {
     return [{ href: new URL(target).pathname + 'one.ics', calendarData: target === bad ? 'not an ICS' : 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:good\nDTSTART;VALUE=DATE:20261213\nEND:VEVENT\nEND:VCALENDAR' }]
   } })
   assert.deepEqual(result.events.map(e => e.id), ['good'])
-  assert.deepEqual(result.errors, [{ url: bad, reason: 'calendar failure' }])
+  assert.deepEqual(result.errors, [{ url: bad, href: bad + 'one.ics', reason: 'calendar failure' }])
 })
-test('worker reports timezone cap code without partially parsed calendar', () => {
+test('worker reports timezone cap code and keeps sibling resources', () => {
   const zone = 'BEGIN:VTIMEZONE\nTZID:X\n' + 'BEGIN:STANDARD\nDTSTART:20200101T000000\nTZOFFSETFROM:+0000\nTZOFFSETTO:+0100\nEND:STANDARD\n'.repeat(65) + 'END:VTIMEZONE'
   const raw = `BEGIN:VCALENDAR\n${zone}\nBEGIN:VEVENT\nUID:one\nDTSTART;TZID=X:20261213T090000\nEND:VEVENT\nEND:VCALENDAR`
   const result = transport.run({ ...opts, resetCache: true }, { credentials: { origin: 'https://example.org', config: 'x' }, request(target, method) {
-    return method === 'PROPFIND' ? [{ href: new URL(target).pathname, supportsEvents: true }] : [{ href: new URL(target).pathname + 'one.ics', calendarData: raw }]
+    return method === 'PROPFIND' ? [{ href: new URL(target).pathname, supportsEvents: true }] : [{ href: 'cap.ics', calendarData: raw }, validEntry]
   } })
   assert.equal(result.code, 'timezone-cap-exceeded')
-  assert.deepEqual(result.events, [])
+  assert.deepEqual(result.errors, [{ url, href: url + 'cap.ics', reason: 'timezone-cap-exceeded' }])
+  assert.deepEqual(result.events.map(e => e.id), ['one'])
+})
+test('501st REPORT member keeps the first 500 visible without caching a complete ctag', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-limit-'))
+  const oldPath = process.env.PATH
+  t.after(() => { process.env.PATH = oldPath; fs.rmSync(dir, { recursive: true, force: true }) })
+  const xml = n => '<multistatus>' + Array.from({length:n}, (_, j) =>
+    `<response><href>/dav/calendar/${j}.ics</href><calendar-data>BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:id${j}\nDTSTART:20261213T090000Z\nEND:VEVENT\nEND:VCALENDAR</calendar-data></response>`).join('') + '</multistatus>'
+  fs.writeFileSync(path.join(dir, 'curl'), `#!/usr/bin/env node
+const fs = require('fs'), args = process.argv
+fs.copyFileSync(__dirname + '/report', args[args.indexOf('--output') + 1])
+process.stdout.write('207')`, { mode: 0o700 })
+  process.env.PATH = dir + ':' + oldPath
+  const deps = { credentials: {origin:'https://example.org', username:'tester', config:'mock'},
+    cacheFile: path.join(dir, 'snapshot'), request(target, method, ...args) {
+      if (method === 'PROPFIND') return [{href:url, ctag:'stable'}]
+      return transport.request(target, method, ...args)
+    } }
+  fs.writeFileSync(path.join(dir, 'report'), xml(501))
+  const partial = transport.run(opts, deps)
+  assert.equal(partial.events.length, 500)
+  assert.equal(partial.events[499].id, 'id499')
+  assert.equal(partial.code, 'response-cap-exceeded')
+  assert.equal(JSON.parse(fs.readFileSync(deps.cacheFile)).tags[url], undefined)
+  fs.writeFileSync(path.join(dir, 'report'), xml(500))
+  const complete = transport.run(opts, deps)
+  assert.equal(complete.code, '')
+  assert.equal(complete.events.length, 500)
+  assert.equal(JSON.parse(fs.readFileSync(deps.cacheFile)).tags[url], 'stable')
 })
 test('curl transport uses private temp files and cleans them after exit', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-curl-test-'))
@@ -189,4 +218,125 @@ test('requires private credentials file; passwordCommand uses argument array', (
     fs.chmodSync(file, 0o644)
     assert.throws(() => transport.readCredentials(file), e => e.code === 'credential-mode' && /0600/.test(e.message))
   } finally { fs.unlinkSync(file); fs.rmdirSync(dir) }
+})
+
+const credentials = { origin: 'https://example.org', config: 'x' }
+const calendarData = 'BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:one\nDTSTART;VALUE=DATE:20261213\nDTEND;VALUE=DATE:20261214\nSUMMARY:Test\nEND:VEVENT\nEND:VCALENDAR'
+const validEntry = { href: 'one.ics', calendarData, etag: '"v1"' }
+const unsafe = ['https://other.example/a', '../escape.ics', 'https://user:secret@example.org/dav/calendar/file', 'file?secret', '%2F.ics', 'https://[']
+
+test('unsafe REPORT members are display-only beside an editable event', () => {
+  const calls = []
+  const result = transport.run(opts, { credentials, request(target, method) {
+    calls.push([target, method])
+    return method === 'PROPFIND' ? [] : [...unsafe.map((href, i) => ({ href, calendarData: calendarData.replace('UID:one', 'UID:' + i) })), validEntry]
+  } })
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(result.events.map(e => e.resource?.href ?? null), [...unsafe.map(() => null), url + 'one.ics'])
+  assert.deepEqual(calls, [[url, 'PROPFIND'], [url, 'REPORT']])
+  assert.doesNotMatch(JSON.stringify(result), /secret/)
+})
+
+test('sync and edit ignore unrelated malformed PROPFIND members', () => {
+  const calls = []
+  const request = (target, method) => {
+    calls.push([target, method])
+    if (method === 'PROPFIND') return [...unsafe.map(href => ({ href })), { href: url, displayName: 'Home', rights: { update: true } }]
+    if (method === 'REPORT') return [validEntry]
+    return { body: calendarData, etag: validEntry.etag }
+  }
+  const result = transport.run(opts, { credentials, request })
+  const load = transport.run({ ...opts, action: 'load', resource: { href: url + 'one.ics', calendarUrl: url, uid: 'one' } }, { credentials, request })
+  assert.deepEqual(calls, [[url, 'PROPFIND'], [url, 'REPORT'], [url, 'PROPFIND'], [url + 'one.ics', 'GET']])
+  assert.equal(result.events[0].calendarName, 'Home')
+  assert.equal(load.canUpdate, true)
+})
+
+test('partial REPORT identifies only safe failed members and retries unchanged ctag', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-partial-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  let reports = 0
+  const deps = { credentials: { ...credentials, username: 'tester' }, cacheFile: path.join(dir, 'cache'), request(target, method) {
+    if (method === 'PROPFIND') return [{ href: url, ctag: 'v1' }]
+    if (++reports > 1) return [validEntry]
+    return [{ href: 'bad.ics', calendarData: 'broken' }, validEntry,
+      { href: 'https://user:secret@example.org/a?token', calendarData: 'broken' }]
+  } }
+  const partial = transport.run(opts, deps)
+  assert.deepEqual(partial.events.map(e => e.id), ['one'])
+  assert.equal(partial.code, 'calendar-failure')
+  assert.deepEqual(partial.errors, [{ url, href: url + 'bad.ics', reason: 'calendar failure' }, { url, reason: 'calendar failure' }])
+  assert.deepEqual(transport.run(opts, deps).errors, [])
+  assert.equal(reports, 2)
+})
+
+test('one 30s wall budget across calendars keeps completed events and stops requests', () => {
+  const slow = url + 'slow/', skipped = url + 'skipped/'
+  let time = 0
+  const calls = []
+  const result = transport.run({ ...opts, caldavCalendarUrls: [url, slow, skipped] }, {
+    credentials, now: () => time, request(target, method) {
+      calls.push([target, method])
+      time += 10000
+      return method === 'REPORT' ? [validEntry] : [{ href: target }]
+    }
+  })
+  assert.deepEqual(calls, [[url, 'PROPFIND'], [url, 'REPORT'], [slow, 'PROPFIND']])
+  assert.deepEqual(result.events.map(e => e.id), ['one'])
+  assert.equal(result.code, 'timeout')
+  assert.deepEqual(result.errors, [{ url: slow, reason: 'timeout' }, { url: skipped, reason: 'timeout' }])
+})
+
+test('remaining wall time limits both curl max-time and the child even if it ignores curl flags', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-deadline-'))
+  const oldPath = process.env.PATH
+  try {
+    fs.writeFileSync(path.join(dir, 'curl'), `#!/bin/sh
+while [ "$1" != --max-time ]; do shift; done
+printf %s "$2" > "$(dirname "$0")/limit"
+exec sleep 2
+`, { mode: 0o700 })
+    process.env.PATH = dir + ':' + oldPath
+    const start = performance.now()
+    assert.throws(() => transport.request(url, 'REPORT', '<body/>', 'x', 1, undefined, start + 300), /^Error: timeout$/)
+    assert.ok(performance.now() - start < 1500)
+    const limit = Number(fs.readFileSync(path.join(dir, 'limit'), 'utf8'))
+    assert.ok(limit > 0 && limit <= 0.3)
+  } finally { process.env.PATH = oldPath; fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('accountKey depends only on pinned origin and username; disk key excludes pre-v2 snapshots', t => {
+  const hash = values => require('node:crypto').createHash('sha256').update(JSON.stringify(values)).digest('hex')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-key-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const cacheFile = path.join(dir, 'cache')
+  const sync = (overrides, options = opts) => transport.run(options, {
+    credentials: { ...credentials, username: 'tester', ...overrides }, cacheFile, request: () => []
+  })
+  const first = sync({})
+  const account = ['https://example.org:443', 'tester']
+  assert.equal(first.accountKey, hash(account))
+  assert.equal(JSON.parse(fs.readFileSync(cacheFile)).key, hash(['v2', ...account, opts.from, opts.to, [url], ['Important'], [], first.zone]))
+  assert.equal(sync({ config: 'rotated' }, { ...opts, to: '2026-12-29T00:00:00Z' }).accountKey, first.accountKey)
+  assert.notEqual(sync({ username: 'other' }).accountKey, first.accountKey)
+  assert.notEqual(sync({ origin: 'https://other.example.org' }).accountKey, first.accountKey)
+})
+
+test('a failed retry after a partial REPORT cannot mark an older snapshot current', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dav-retry-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const cacheFile = path.join(dir, 'cache')
+  let reports = 0
+  const sync = () => transport.run(opts, { cacheFile, credentials: { ...credentials, username: 'tester' }, request(target, method) {
+    if (method === 'PROPFIND') return [{ href: url, ctag: reports ? 'new' : 'old' }]
+    if (++reports === 1) return [validEntry]
+    if (reports === 2) return [validEntry, { href: 'bad.ics', calendarData: 'broken' }]
+    if (reports === 3) throw Error('timeout')
+    return []
+  } })
+  assert.equal(sync().events.length, 1)
+  assert.equal(sync().code, 'calendar-failure')
+  assert.equal(sync().code, 'timeout')
+  assert.deepEqual(sync().events, [])
+  assert.equal(reports, 4)
 })

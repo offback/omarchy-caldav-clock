@@ -7,6 +7,23 @@ const options = { caldavCalendarUrls: [url], from: '2026-12-01T00:00:00Z', to: '
 const event = 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:interop\nDTSTART;VALUE=DATE:20261213\nSUMMARY:Interop\nEND:VEVENT\nEND:VCALENDAR'
 function xml(props) { return `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/alice/team+ops@(home)/</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>` }
 function run(request) { return transport.run(options, { credentials: { origin: 'https://example.org', config: 'user = "alice:secret"' }, request }) }
+test('invalid circle preferences do not prevent sync or change request targets', () => {
+  for (const include of [false, true]) {
+    const pref = ['not a url', null, 'https://other.example.org/']
+    if (include) pref.push(url.replace('example.org', 'EXAMPLE.org'))
+    const targets = []
+    const result = transport.run({...options, caldavCircledCalendars:pref}, {
+      credentials:{origin:'https://example.org', config:'mock'},
+      request(target, method) {
+        targets.push(target)
+        return method === 'PROPFIND' ? [{href:url}] : [{href:url+'one.ics', calendarData:event}]
+      }
+    })
+    assert.deepEqual(targets, [url, url])
+    assert.equal(result.code, '')
+    assert.equal(result.events[0].circled, include)
+  }
+})
 test('absent component-set assumes VEVENT and fetches REPORT without ctag', () => {
   const metadata = dav.parseMultistatus(xml('<d:displayname>Team</d:displayname>')).entries
   assert.equal(metadata[0].supportsEvents, true)

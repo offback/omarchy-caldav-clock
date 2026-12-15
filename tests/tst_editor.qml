@@ -14,7 +14,10 @@ TestCase {
     property var calendars: [{name:"Locked",rights:{}}, {name:"Work",calendarUrl:"mock",rights:{create:true}}]
     property string zone: "UTC"
     property bool caldavLoading: false
+    property bool caldavReady: true
+    function coversDay(day) { return day >= "2028-02-01" && day <= "2028-03-10" }
     property string caldavError: ""
+    property string failedResource: ""
     property var sent
     property var answer
     function edit(request, callback) { sent = request; answer = callback; return true }
@@ -22,12 +25,32 @@ TestCase {
   }
   EventSession { id: session; service: mock; strings: mock }
   EventView { id: view; anchors.fill: parent; session: session }
+  function test_onlyAutoAddKnownEmptyDay() {
+    mock.caldavReady = false
+    session.show("2028-02-28")
+    const premature = session.form
+    session.back()
+    mock.caldavReady = true
+    session.show("2030-01-01")
+    const outside = session.form
+    session.back()
+    verify(!premature && !outside)
+  }
   function test_waitForSync() {
     mock.caldavLoading = true
     session.show("2028-02-28")
     verify(!session.form)
     mock.caldavLoading = false
     session.back()
+  }
+  function test_unresolvedZoneWarning() {
+    const ev = {title:"Trip",calendarName:"Work",startsAt:"2026-03-10T12:00:00Z",endsAt:"2026-03-10T13:00:00Z", zoneUnresolved:true}
+    const labels = {zoneUnresolved:"Check timezone"}
+    verify(view.summary(ev).includes("clock.zoneUnresolved"))
+    verify(Dates.formatDayTooltip([ev], labels).includes("Check timezone"))
+    ev.zoneUnresolved = false
+    verify(!view.summary(ev).includes("clock.zoneUnresolved"))
+    verify(!Dates.formatDayTooltip([ev], labels).includes("Check timezone"))
   }
   function test_dates() {
     const range = Dates.syncWindow(["2028-02-28", "2028-03-06"])

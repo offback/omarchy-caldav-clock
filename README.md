@@ -34,6 +34,8 @@ New installations use `native`. Left-click an empty date to start an event, or s
 
 Use YYYY-MM-DD and 24-hour times in the zone shown. New timed events use the system zone and are stored as UTC. Existing timed events use their stored zone. Skipped and repeated local times are rejected. For all-day events enter the **last included day**; the worker stores the following date as the exclusive end. Maximum duration: 62 days.
 
+A `!` on a date means an event has an unknown time zone. Check the tooltip or day view before relying on the displayed time: the clock used the local zone for an unresolved value. An all-day event without an end date lasts one day. Saving it adds the exclusive end date.
+
 The server must report write privileges. Updates and deletes also require a strong ETag. The worker reads the resource again and checks its version before a conditional request; creation uses `If-None-Match: *`. Existing alarms and unrelated properties are preserved. Series, invitations, floating times, embedded VTIMEZONE definitions and other unsupported layouts are view-only. Use your web calendar for these, moves or reminder changes.
 
 Drafts stay in memory across popup closes, not shell restarts. On conflict, copy your changes, discard the draft, refresh and reopen to merge manually. If the outcome is unknown, check the server before entering the event again. Writes are never queued offline. Successful changes clear the snapshot and trigger a refresh.
@@ -118,7 +120,7 @@ Importance is a per-calendar allowlist: `caldavCircledCalendars` rings selected 
 
 ## How sync works
 
-The shell polls every 15 minutes; unchanged ctags short-circuit event downloads. A bounded snapshot is stored at `~/.cache/omarchy-caldav-clock/caldav-snapshots.json`. Snapshots are scoped to the configured origin and username. A transient refresh failure can show previous events with a sync-paused notice. HTTP 401 or 403 discards the affected calendar’s snapshot. The validated cache is only a freshness hint. Servers without the optional Apple-namespaced `calendar-color` use the theme accent; without optional `getctag`, every refresh performs a REPORT. Curl negotiates Basic or Digest authentication from the same `user =` config, so Digest needs no extra plugin setting. There is no push support on any server.
+The shell polls every 15 minutes; unchanged ctags short-circuit event downloads. A bounded snapshot is stored at `~/.cache/omarchy-caldav-clock/caldav-snapshots.json`. Snapshots are scoped to the configured origin and username. Each active month has its own in-memory snapshot. Reopen a failed month to retry immediately. A transient failure may leave old events visible. If an event cannot be parsed, the clock keeps other events and reports the first affected filename when available. Events with unsafe resource URLs are display-only. A REPORT with more than 500 entries shows events from the first 500 and an incomplete-sync warning. The clock retries rather than treating a partial result as current. HTTP 401 or 403 discards the affected calendar’s snapshot. The validated cache is only a freshness hint. Servers without the optional Apple-namespaced `calendar-color` use the theme accent; without optional `getctag`, every refresh performs a REPORT. Curl negotiates Basic or Digest authentication from the same `user =` config, so Digest needs no extra plugin setting. There is no push support on any server.
 
 ## Security
 
@@ -157,4 +159,4 @@ omarchy plugin validate .
 omarchy agent look plugin .
 ```
 
-Run the suites with `HOME`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME` and `TMPDIR` pointing outside this folder; test code writes snapshots and caches, and stray scratch that contains a symlink makes `omarchy plugin validate` fail. `tests/smoke/run.sh` drives sync, a native create and the cache reset against a mock worker in a temp config directory, and prints `smoke: passed`. `tests/real-write-check.py` exercises the write path against a real server; it needs a writable and a read-only collection and `--yes`, because it creates and deletes a live event.
+Run the suites with `HOME`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME` and `TMPDIR` pointing outside this folder; test code writes snapshots and caches, and stray scratch that contains a symlink makes `omarchy plugin validate` fail. `tests/smoke/run.sh` drives multi-panel sync, failed-month retry, a native create, cache reset and partial-sync reporting against a mock worker in a temp config directory, and prints `smoke: passed`. `tests/real-write-check.py` exercises the write path against a real server; it needs a writable and a read-only collection and `--yes`, because it creates and deletes a live event.

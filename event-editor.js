@@ -109,7 +109,11 @@ function inspect(raw, uid) {
   }
   if (component || !seen || !uid || props.UID?.value !== uid) unsupported()
   if (props.SEQUENCE && (!/^\d{1,10}$/.test(props.SEQUENCE.value) || +props.SEQUENCE.value >= 2147483647)) unsupported()
-  const a = parseDate(props.DTSTART), b = parseDate(props.DTEND)
+  const a = parseDate(props.DTSTART)
+  // RFC 5545 §3.6.1: an implicit DATE end is the next civil day, exclusive.
+  const b = a.allDay && !props.DTEND
+    ? { ...a, value: new Date(instant(a.value, true, '') + DAY).toISOString().slice(0, 10) }
+    : parseDate(props.DTEND)
   if (a.zone !== b.zone || a.allDay !== b.allDay) unsupported()
   const draft = { start: a.value, end: b.value, zone: a.zone, allDay: a.allDay }
   for (const [name, field] of Object.entries(fields)) {

@@ -245,7 +245,8 @@ function formatDayTooltip(events, labels, formatTime) {
       timePrefix = safeDisplayText(formatTime(ev.startsMs), 32)
     }
     var marker = ev && ev.circled === true ? "◎ " : ""
-    lines.push(marker + (timePrefix ? (timePrefix + " · " + title) : title))
+    var warning = ev && ev.zoneUnresolved ? " · " + (l.zoneUnresolved || "Time zone unknown") : ""
+    lines.push(marker + (timePrefix ? (timePrefix + " · " + title) : title) + warning)
   }
 
   var extra = events.length - visibleCount

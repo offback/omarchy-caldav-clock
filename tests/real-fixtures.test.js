@@ -30,11 +30,11 @@ test('weekly 09:00 civil recurrence straddles New York spring DST', () => {
   assert.deepEqual(r.events.map(e => e.startsAt), ['2026-03-01T14:00:00.000Z', '2026-03-08T13:00:00.000Z', '2026-03-15T13:00:00.000Z'])
   console.log('DST weekly:', r.events.map(e => e.startsAt).join(', '))
 })
-test('foreign TZID without VTIMEZONE uses Intl and flags unresolved', () => {
+test('foreign TZID resolved by Intl does not trigger a false warning', () => {
   const raw = 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:foreign\nDTSTART;TZID=Asia/Tokyo:20270102T090000\nEND:VEVENT\nEND:VCALENDAR'
   const r = ical.parse(raw, { from: '2027-01-01T00:00:00Z', to: '2027-01-10T00:00:00Z', systemZone: 'America/New_York', resolveZoneOffset: transport.intlOffset })
   assert.equal(r.ok, true, r.error)
-  assert.equal(r.events[0].zoneUnresolved, true)
+  assert.equal(r.events[0].zoneUnresolved, false)
   assert.equal(r.events[0].startsAt, '2027-01-02T00:00:00.000Z')
   console.log('Intl fallback:', r.events[0].startsAt, 'unresolved:', r.events[0].zoneUnresolved)
 })

@@ -173,7 +173,7 @@ function scavenge() {
 }
 if (require.main === module) scavenge()
 let stdinConfigSupported // determined once per process
-function request(url, method, body, config, depth = 1, condition) {
+function request(url, method, body, config, depth = 1, condition, wallDeadline = Infinity) {
   const resource = ['GET','PUT','DELETE'].includes(method)
   url = validUrl(url)
   // Keep URLs and validators out of the process list, including on reads.
@@ -190,7 +190,10 @@ function request(url, method, body, config, depth = 1, condition) {
     function invoke(configArg) {
       const args = resource ? ['--silent','--show-error','--anyauth','--max-time','15','--config',configArg,'-X',method,'--dump-header',path.join(dir,'headers'),'--output',outputPath,'--write-out','%{http_code}'] : dav.curlArgs(url, configArg, bodyPath, method, outputPath, depth).slice(0, -1)
       if (method === 'PUT') args.push('-H','Content-Type: text/calendar; charset=utf-8','--data-binary','@' + bodyPath)
-      return spawnSync('curl', ['-q','--globoff','--proto','=https','--max-filesize',String(MAX),...args], { input: configArg === '-' ? config : undefined, encoding: 'utf8', timeout: 18000, maxBuffer: 4096 })
+      const timeout = Math.min(18000, Math.floor(wallDeadline - performance.now()))
+      if (timeout < 1) throw Error('timeout')
+      args[args.indexOf('--max-time') + 1] = String(Math.min(15, timeout / 1000))
+      return spawnSync('curl', ['-q','--globoff','--proto','=https','--max-filesize',String(MAX),...args], { input: configArg === '-' ? config : undefined, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 4096 })
     }
     let result
     if (stdinConfigSupported === false) {
@@ -223,7 +226,8 @@ function request(url, method, body, config, depth = 1, condition) {
     }
     if (status !== '207') throw Error('bad xml')
     const parsed = dav.parseMultistatus(fs.readFileSync(outputPath, 'utf8'))
-    if (!parsed.ok) throw Error('bad xml')
+    if (!parsed.ok || (parsed.truncated && method !== 'REPORT')) throw Error('bad xml')
+    if (parsed.truncated) parsed.entries.truncated = true
     return parsed.entries
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
@@ -245,6 +249,11 @@ function member(url, href) {
     if (/[\x00-\x1f\x7f%/\\?#;]/.test(decoded)) fail('invalid-resource')
   }
   return resolved
+}
+function collectionMetadata(url, listing) {
+  return listing.find(entry => {
+    try { return !!entry.href && safeHref(url, entry.href) === url } catch (_) { return false }
+  })
 }
 const messages = {
   'invalid-resource': 'Select an event in a configured calendar and refresh.',
@@ -273,7 +282,7 @@ function edit(options, calendars, credentials, fetch, cacheFile = cachePath()) {
     const uid = creating ? editor.randomUUID() : resource.uid
     const href = member(url, creating ? uid + '.ics' : resource.href)
     if (!creating && (href !== resource.href || typeof uid !== 'string' || !uid || uid.length > 512)) fail('invalid-resource')
-    const metadata = fetch(url, 'PROPFIND', properties, config, 0).find(e => safeHref(url, e.href) === url)
+    const metadata = collectionMetadata(url, fetch(url, 'PROPFIND', properties, config, 0))
     const rights = metadata?.supportsEvents === false ? {} : metadata?.rights || {}
     if (action !== 'load' && rights[action] !== true) fail('read-only')
     let original, condition = 'If-None-Match: *'
@@ -302,6 +311,8 @@ function edit(options, calendars, credentials, fetch, cacheFile = cachePath()) {
   }
 }
 function run(options, dependencies) {
+  const now = dependencies?.now || (() => performance.now())
+  const wallDeadline = now() + 30000
   const fetch = dependencies && dependencies.request || request
   const urls = options.caldavCalendarUrls
   if (!Array.isArray(urls) || !urls.length || urls.length > 16) throw Error('Configure up to 16 CalDAV calendar URLs')
@@ -318,20 +329,35 @@ function run(options, dependencies) {
   const { origin, config } = credentials
   if (options.action !== undefined) return edit(options, calendars, credentials, fetch, dependencies?.cacheFile)
   const categories = Array.isArray(options.caldavCircledCategories) ? options.caldavCircledCategories.filter(x => typeof x === 'string' && x.length < 100).slice(0, 32) : []
-  const circled = Array.isArray(options.caldavCircledCalendars) ? options.caldavCircledCalendars.map(validUrl) : []
+  // Circle preferences only decorate configured calendars, never select fetch targets.
+  const selected = new Set()
+  if (Array.isArray(options.caldavCircledCalendars)) {
+    for (const value of options.caldavCircledCalendars) {
+      try { selected.add(validUrl(value)) } catch (_) { /* ignore invalid decoration */ }
+    }
+  }
+  const circled = calendars.filter(url => selected.has(url))
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   // Scope snapshots to the account without persisting login names or password material.
+  const accountKey = createHash('sha256').update(JSON.stringify([origin, credentials.username])).digest('hex')
   const key = createHash('sha256').update(JSON.stringify([
-    origin, credentials.username, from, to, calendars, categories, circled, zone
+    'v2', origin, credentials.username, from, to, calendars, categories, circled, zone
   ])).digest('hex')
   const cache = options.resetCache || !credentials.username ? null : readCache(dependencies && dependencies.cacheFile, origin, Date.parse(from), Date.parse(to))
   const previous = cache && cache.key === key ? cache.tags : Object.create(null)
   const snapshots = cache && cache.key === key ? cache.snapshots : Object.create(null)
   const all = [], tags = Object.create(null), errors = [], sources = []
-  let deadline = performance.now() + 2500
-  function timedFetch(...args) {
-    const start = performance.now()
-    try { return fetch(...args) } finally { deadline += performance.now() - start }
+  // Only the parsing budget pauses for network time.
+  let deadline = now() + 2500
+  function timedFetch(url, method, payload, depth = 1) {
+    const start = now()
+    if (start >= wallDeadline) throw Error('timeout')
+    if (start >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
+    try {
+      const result = fetch(url, method, payload, config, depth, undefined, wallDeadline)
+      if (now() >= wallDeadline) throw Error('timeout')
+      return result
+    } finally { deadline += now() - start }
   }
   for (const url of calendars) {
     if (originKey(url) !== origin) {
@@ -339,32 +365,47 @@ function run(options, dependencies) {
       continue
     }
     try {
-    if (performance.now() >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
-    const listing = timedFetch(url, 'PROPFIND', properties, config, 0)
-    let metadata = listing.find(e => safeHref(url, e.href) === url)
+    const listing = timedFetch(url, 'PROPFIND', properties, 0)
+    let metadata = collectionMetadata(url, listing)
     metadata ||= { displayName: '', calendarColor: '', ctag: '', supportsEvents: true }
     if (metadata.supportsEvents === false) continue
     sources.push({ calendarUrl: url, name: String(metadata.displayName || '').slice(0, 80), rights: metadata.rights || { create: false, update: false, delete: false } })
     const tag = metadata.ctag || ''
-    tags[url] = tag
-    if (tag && previous[url] === tag && Array.isArray(snapshots[url])) { all.push(...snapshots[url]); continue }
-    const entries = timedFetch(url, 'REPORT', body, config)
+    if (tag && previous[url] === tag && Array.isArray(snapshots[url])) {
+      tags[url] = tag
+      all.push(...snapshots[url])
+      continue
+    }
+    const entries = timedFetch(url, 'REPORT', body)
     const events = []
+    const before = errors.length
+    if (entries.truncated) errors.push({ url, reason: 'response-cap-exceeded' })
     for (const entry of entries) {
-      if (performance.now() >= deadline) throw failure('parse-budget-exceeded', 'parse-budget-exceeded')
-      safeHref(url, entry.href)
       if (!entry.calendarData) continue
-      const parsed = ical.parse(entry.calendarData, { from, to, localDays: true, systemZone: systemZone(), resolveZoneOffset: intlOffset, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled, deadline })
-      if (!parsed.ok) throw failure(['parse-budget-exceeded', 'timezone-cap-exceeded'].includes(parsed.error) ? parsed.error : 'calendar-failure', 'Invalid calendar event data')
       let href
       try { href = member(url, entry.href) } catch (_) { /* display only */ }
+      function reject(reason) {
+        errors.push(href ? { url, href, reason } : { url, reason })
+      }
+      if (now() >= wallDeadline) { reject('timeout'); break }
+      if (now() >= deadline) { reject('parse-budget-exceeded'); break }
+      const parsed = ical.parse(entry.calendarData, { from, to, localDays: true, systemZone: systemZone(), resolveZoneOffset: intlOffset, calendarUrl: url, calendarName: metadata.displayName, calendarColor: metadata.calendarColor, circledCategories: categories, circledCalendars: circled, now, deadline: Math.min(deadline, wallDeadline) })
+      if (now() >= wallDeadline) { reject('timeout'); break }
+      if (!parsed.ok) {
+        reject(['parse-budget-exceeded', 'timezone-cap-exceeded'].includes(parsed.error) ? parsed.error : 'calendar failure')
+        continue
+      }
+      if (events.length + parsed.events.length > 500) { reject('calendar failure'); break }
       for (const event of parsed.events) {
         event.resource = href ? { calendarUrl: url, href, uid: event.id, etag: strong(entry.etag) ? entry.etag : '' } : null
         events.push(event)
       }
-      if (events.length > 500) throw Error('Event cap exceeded')
     }
-    snapshots[url] = events
+    // Never pair the new ctag with incomplete results or an old snapshot.
+    if (errors.length === before) {
+      snapshots[url] = events
+      tags[url] = tag
+    }
     all.push(...events)
     } catch (e) {
       errors.push({ url, reason: ['parse-budget-exceeded', 'timezone-cap-exceeded'].includes(e.code) ? e.code : /^(?:http [45]\d\d|timeout|bad xml|response too large|transport failure)$/.test(e.message) ? e.message : 'calendar failure' })
@@ -380,9 +421,9 @@ function run(options, dependencies) {
     }
   }
   try { if (credentials.username) writeCache({ key, tags, snapshots }, dependencies && dependencies.cacheFile) } catch (_) { /* cache is optional */ }
-  const reasonCodes = { 'origin mismatch': 'origin-mismatch', 'timeout': 'timeout', 'bad xml': 'bad-xml', 'response too large': 'response-too-large', 'transport failure': 'transport-failure', 'parse-budget-exceeded': 'parse-budget-exceeded', 'timezone-cap-exceeded': 'timezone-cap-exceeded' }
+  const reasonCodes = { 'response-cap-exceeded': 'response-cap-exceeded', 'origin mismatch': 'origin-mismatch', 'timeout': 'timeout', 'bad xml': 'bad-xml', 'response too large': 'response-too-large', 'transport failure': 'transport-failure', 'parse-budget-exceeded': 'parse-budget-exceeded', 'timezone-cap-exceeded': 'timezone-cap-exceeded' }
   const code = errors.some(e => e.reason === 'origin mismatch') ? 'origin-mismatch' : errors.length ? (reasonCodes[errors[0].reason] || (/^http [45]\d\d$/.test(errors[0].reason) ? 'http-error' : 'calendar-failure')) : ''
-  return { ok: true, events: all, errors, code, calendars: sources, zone }
+  return { ok: true, events: all, errors, code, calendars: sources, zone, accountKey }
 }
 function stdinOptions() {
   const chunk = Buffer.alloc(8192), parts = []

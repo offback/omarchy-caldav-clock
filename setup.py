@@ -131,7 +131,8 @@ def choose_link(urls, current=''):
     base, marker, _ = (urls[0] if urls else '').partition('/remote.php/dav/')
     suggestion = base + '/index.php/apps/calendar/timeGridDay/{date}' if marker else ''
     print('A date click can open the native editor, a web calendar page, or nothing.')
-    mode = input('Date click opens (Enter keeps settings): native, web or none: ').strip().lower()
+    answer = input('Date click opens (Enter keeps settings): native, web or none: ').strip()
+    mode = answer.lower()
     if not mode:
         return {}
     if mode == 'native':
@@ -142,7 +143,7 @@ def choose_link(urls, current=''):
         return {'openAction': 'none', 'caldavDayUrlTemplate': ''}
     if mode.startswith('https://'):
         # A pasted day URL implies the web calendar, opened as an app.
-        action, link = 'app', mode
+        action, link = 'app', answer
     elif mode in ('web', 'app', 'browser'):
         action = mode
         if mode == 'web':
@@ -184,6 +185,8 @@ def read_clock(shell):
 def configure_links(shell):
     _, entry = read_clock(shell)
     link = choose_link(entry.get('caldavCalendarUrls', []), entry.get('caldavDayUrlTemplate', ''))
+    if link:
+        preview({**entry, **link}, ('openAction', 'caldavDayUrlTemplate'))
     if not link or input('Update date clicks in shell.json? [y/N] ').strip().lower() != 'y':
         print('Nothing written.')
         return
@@ -193,14 +196,25 @@ def configure_links(shell):
     print('Saved. Run: omarchy restart shell')
 
 
-def save(shell, credential, origin, username, password, urls, circled, link=None):
-    data, entry = read_clock(shell)
+def preview(entry, keys):
+    # Only show clock settings, never arbitrary fields from shell.json.
+    print(f'Proposed {PLUGIN} settings in shell.json:')
+    print(json.dumps({key: entry[key] for key in keys if key in entry}, indent=2))
+
+
+def merge_settings(entry, origin, urls, circled, link):
     if not urls or len(urls) > 16 or not set(circled).issubset(urls):
         raise ValueError('Choose 1–16 calendars and circle only selected calendars')
     for url in urls:
         safe_url(origin, url)
-    entry.update(caldavCalendarUrls=urls, caldavCircledCalendars=circled, circleColor='calendar')
+    entry.update(caldavCalendarUrls=urls, caldavCircledCalendars=circled)
+    entry.setdefault('circleColor', 'accent')
     entry.update(link or {})
+
+
+def save(shell, credential, origin, username, password, urls, circled, link=None):
+    data, entry = read_clock(shell)
+    merge_settings(entry, origin, urls, circled, link)
     previous = credential.read_bytes() if credential.exists() else None
     private_json(credential, {'origin': origin, 'username': username, 'password': password})
     try:
@@ -263,7 +277,8 @@ def main(links_only=False):
         raise ValueError('No event calendars found in this account')
     print('\nCalendars found:')
     for index, (name, url) in enumerate(calendars, 1):
-        print(f'  {index}. {name} — {url}')
+        # Quote server-provided text so control characters cannot create a prompt.
+        print(f'  {index}. {name!r} — {url!r}')
     def choose(prompt, default):
         value = input(prompt).strip() or default
         numbers = [int(x) for x in re.split(r'[ ,]+', value)]
@@ -276,11 +291,10 @@ def main(links_only=False):
         raise ValueError('Circled calendars must also be synced')
     urls = [calendars[n - 1][1] for n in selected]
     rings = [calendars[n - 1][1] for n in circled]
-    try:
-        current = read_clock(shell)[1].get('caldavDayUrlTemplate', '')
-    except (ValueError, OSError, KeyError, json.JSONDecodeError):
-        current = ''  # save() reports the missing plugin after the remaining prompts
-    link = choose_link(urls, current)
+    _, entry = read_clock(shell)
+    link = choose_link(urls, entry.get('caldavDayUrlTemplate', ''))
+    merge_settings(entry, origin, urls, rings, link)
+    preview(entry, ('caldavCalendarUrls', 'caldavCircledCalendars', 'circleColor', 'openAction', 'caldavDayUrlTemplate'))
     if input(f'Write {len(urls)} calendars to shell.json and private credentials to caldav.json? [y/N] ').strip().lower() != 'y':
         print('Cancelled; nothing written.')
         return

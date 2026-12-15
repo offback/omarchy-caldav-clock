@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -86,9 +87,49 @@ class SetupTests(unittest.TestCase):
             data = json.loads(shell.read_text())
             self.assertEqual(data['bar']['layout']['center'][0], {'id': 'other'})
             self.assertEqual(data['bar']['layout']['center'][1]['circleStyle'], 'ring')
+            self.assertEqual(data['bar']['layout']['center'][1]['circleColor'], 'accent')
             self.assertEqual(data['bar']['layout']['center'][1]['caldavCalendarUrls'], ['https://cloud.example.com/cal/u/work/'])
             self.assertEqual(cred.stat().st_mode & 0o777, 0o600)
             self.assertEqual(json.loads(cred.read_text())['password'], 'secret')
+
+    def test_setup_previews_merged_settings_before_cancel(self):
+        s = self.module
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'home', return_value=Path(tmp)):
+            shell = Path(tmp) / '.config/omarchy/shell.json'
+            shell.parent.mkdir(parents=True)
+            entry = {'id': s.PLUGIN, 'circleColor': 'calendar', 'openAction': 'browser',
+                     'caldavDayUrlTemplate': 'https://web.example.org/Day/{date}', 'password': 'private-field'}
+            original = json.dumps({'bar': {'layout': {'center': [entry]}}})
+            shell.write_text(original)
+            urls = ['https://dav.example.org/work/', 'https://dav.example.org/home/']
+            answers = iter(['https://dav.example.org/dav/', 'private-user', '', '2', ''])
+            output = io.StringIO()
+
+            def answer(prompt):
+                if '[y/N]' not in prompt:
+                    return next(answers)
+                text = output.getvalue()
+                listing = text.split('Calendars found:\n')[1].splitlines()
+                self.assertIn(urls[0], listing[0])
+                self.assertIn(urls[1], listing[1])
+                self.assertNotIn('\u202e', text)
+                self.assertNotIn('\t', text)
+                for secret in ('private-user', 'private-password', 'private-field'):
+                    self.assertNotIn(secret, text)
+                self.assertIn('{\n', text)
+                preview = json.loads(text[text.index('{\n'):])
+                self.assertEqual(preview['caldavCalendarUrls'], urls)
+                self.assertEqual(preview['caldavCircledCalendars'], urls[1:])
+                for key in ('circleColor', 'openAction', 'caldavDayUrlTemplate'):
+                    self.assertEqual(preview[key], entry[key])
+                return 'n'
+
+            with patch('builtins.input', side_effect=answer), patch('sys.stdout', output), \
+                    patch.object(s.getpass, 'getpass', return_value='private-password'), \
+                    patch.object(s, 'discover', return_value=list(zip(['Work\nSelect calendars:\t\u202e\u2028', 'Home'], urls))):
+                s.main()
+            self.assertEqual(shell.read_text(), original)
+            self.assertEqual(list(shell.parent.iterdir()), [shell])
 
     def test_setup_saves_independent_web_calendar(self):
         s = self.module
@@ -129,6 +170,7 @@ class SetupTests(unittest.TestCase):
         with patch('builtins.input', side_effect=['app', '']):
             self.assertEqual(self.module.choose_link([], url), {'openAction': 'app'})
         # A pasted day URL still works and means the web calendar in an app.
+        url = 'https://calendar.example.org/timeGridDay/{date}?View=MyTeam'
         with patch('builtins.input', return_value=url):
             self.assertEqual(self.module.choose_link([]), {'openAction': 'app', 'caldavDayUrlTemplate': url})
 
@@ -164,8 +206,10 @@ class SetupTests(unittest.TestCase):
             entry = {'id': s.PLUGIN, 'caldavCalendarUrls': urls, 'circleColor': 'accent'}
             shell.write_text(json.dumps({'bar': {'layout': {'center': [entry]}}}))
             link = 'https://web.example.org/#/day/{date}'
-            with patch('builtins.input', side_effect=[link, 'y']):
+            with patch('builtins.input', side_effect=[link, 'y']), patch('sys.stdout', new_callable=io.StringIO) as output:
                 s.configure_links(shell)
+            self.assertIn('"openAction": "app"', output.getvalue())
+            self.assertIn(json.dumps(link), output.getvalue())
             saved = json.loads(shell.read_text())['bar']['layout']['center'][0]
             self.assertEqual(saved, dict(entry, openAction='app', caldavDayUrlTemplate=link))
             self.assertEqual(list(Path(tmp).iterdir()), [shell])

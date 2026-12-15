@@ -7,6 +7,51 @@ const window = { from: '2026-01-01T00:00:00Z', to: '2026-03-01T00:00:00Z' }
 function calendar(events) { return 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n' + events.join('\r\n') + '\r\nEND:VCALENDAR' }
 function event(uid, body) { return 'BEGIN:VEVENT\r\nUID:' + uid + '\r\n' + body + '\r\nEND:VEVENT' }
 function parse(events, opts = {}) { return ical.parse(calendar(events), { ...window, ...opts }) }
+test('UTC RECURRENCE-ID replaces the same Berlin slot as a TZID override', () => {
+  const series = event('berlin', 'DTSTART;TZID=Europe/Berlin:20240101T100000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:M')
+  function moved(rid) {
+    const r = parse([series, event('berlin', 'RECURRENCE-ID' + rid + '\r\nDTSTART;TZID=Europe/Berlin:20240102T150000\r\nSUMMARY:Moved')], {
+      from: '2024-01-01T00:00:00Z', to: '2024-01-04T00:00:00Z', zoneOffsets: { 'Europe/Berlin': 3600000 }
+    })
+    assert.equal(r.ok, true, r.error)
+    return r.events
+  }
+  const utc = moved(':20240102T090000Z')
+  assert.deepEqual(utc.map(e => [e.title, e.startsAt]), [
+    ['M', '2024-01-01T09:00:00.000Z'], ['Moved', '2024-01-02T14:00:00.000Z'], ['M', '2024-01-03T09:00:00.000Z']
+  ])
+  assert.deepEqual(utc, moved(';TZID=Europe/Berlin:20240102T100000'))
+})
+test('mixed-zone DTEND preserves the exact duration across recurring DST changes', () => {
+  const options = { from: '2026-03-01T00:00:00Z', to: '2026-03-12T00:00:00Z',
+    zoneOffsets: { 'America/New_York': {transition:'20260308T020000', before:-18000000, after:-14400000},
+      'America/Los_Angeles': -28800000 } }
+  const start = 'DTSTART;TZID=America/New_York:20260302T090000\r\n'
+  const r = parse([event('ny', start + 'DTEND:20260302T200000Z\r\nRRULE:FREQ=WEEKLY;COUNT=2'),
+    event('flight', start + 'DTEND;TZID=America/Los_Angeles:20260302T080000')], options)
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual(r.events.map(e => [e.startsAt, e.endsAt]), [
+    ['2026-03-02T14:00:00.000Z', '2026-03-02T20:00:00.000Z'],
+    ['2026-03-09T13:00:00.000Z', '2026-03-09T19:00:00.000Z'],
+    ['2026-03-02T14:00:00.000Z', '2026-03-02T16:00:00.000Z']
+  ])
+})
+test('UTC EXDATE removes the Berlin occurrence at the same instant', () => {
+  const r = parse([event('x', 'DTSTART;TZID=Europe/Berlin:20240101T100000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE:20240102T090000Z')], {
+    from: '2024-01-01T00:00:00Z', to: '2024-01-04T00:00:00Z', zoneOffsets: { 'Europe/Berlin': 3600000 }
+  })
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual(r.events.map(e => e.dates[0]), ['2024-01-01', '2024-01-03'])
+})
+test('moved all-day event displays its actual date without moving other slots', () => {
+  const r = parse([event('m', 'DTSTART;VALUE=DATE:20260101\r\nRRULE:FREQ=DAILY;COUNT=3'),
+    event('m', 'RECURRENCE-ID;VALUE=DATE:20260102\r\nDTSTART;VALUE=DATE:20260110')])
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual(r.events.map(e => e.startsAt.slice(0, 10)), ['2026-01-01', '2026-01-10', '2026-01-03'])
+  assert.equal(r.events[1].startsAt, r.events[1].endsAt)
+  assert.deepEqual(r.events[1].dates, ['2026-01-10'])
+  assert.match(r.events[1].key, /20260102/)
+})
 test('historical daily instances do not consume the output budget or hide unrelated events', () => {
   const r = parse([
     event('series', 'DTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY'),
@@ -73,6 +118,11 @@ test('TZID civil dates parse with Intl unavailable', () => {
     assert.deepEqual(r.events.map(e => e.dates[0]), ['2026-01-06', '2026-01-13'])
     assert.equal(r.events[0].zoneUnresolved, true)
   } finally { Object.defineProperty(globalThis, 'Intl', { value: saved, configurable: true }) }
+})
+test('unknown DTEND timezone warns even if the start is known', () => {
+  const r = parse([event('end', 'DTSTART:20260106T090000Z\r\nDTEND;TZID=Mars/Olympus:20260107T090000')])
+  assert.equal(r.ok, true, r.error)
+  assert.equal(r.events[0].zoneUnresolved, true)
 })
 test('unknown TZID is flagged rather than inferred', () => {
   const r = parse([event('unknown', 'DTSTART;TZID=Mars/Olympus:20260106T090000')])

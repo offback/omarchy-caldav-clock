@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -35,10 +36,11 @@ Panel {
     if (service) service.settings = root.settings
   }
 
+  Component.onDestruction: if (service) service.releaseGrid(root)
   onSettingsChanged: pushServiceSettings()
   onServiceChanged: {
     pushServiceSettings()
-    if (service && !previewCircledDates) service.ensureGrid(root.weeks)
+    if (service && !previewCircledDates) service.ensureGrid(root.weeks, root)
   }
 
   Service {
@@ -76,6 +78,8 @@ Panel {
     if (service.caldavError === "credential-origin-not-allowed") return strings.t("caldav.originNotAllowed")
     if (service.caldavError === "origin-mismatch") return strings.t("caldav.originMismatch")
     if (service.caldavError === "password-command-invalid") return strings.t("caldav.passwordCommandInvalid")
+    if (service.caldavError === "response-cap-exceeded") return strings.t("caldav.limit")
+    if (service.failedResource) return strings.t("caldav.partial").arg(service.failedResource)
     if (service.caldavError) return strings.t("caldav.error")
     if (!service.caldavReady && !service.caldavLoading) return strings.t("caldav.setup")
     return ""
@@ -113,7 +117,7 @@ Panel {
   readonly property var weeks: Model.monthGrid(viewYear, viewMonth, weekStart, todayKey)
 
   onWeeksChanged: {
-    if (service && previewCircledDates === null) service.ensureGrid(weeks)
+    if (service && previewCircledDates === null) service.ensureGrid(weeks, root)
   }
 
   readonly property color contentForeground: bar ? bar.foreground : Commons.Color.foreground
@@ -187,6 +191,7 @@ Panel {
   function tooltipForDay(events) {
     if (!Array.isArray(events) || events.length === 0) return ""
     var labels = {
+      zoneUnresolved: strings.t("clock.zoneUnresolved"),
       allDay: strings.t("clock.allDay"),
       untitled: strings.t("clock.untitled"),
       moreEvents: function(n) {
@@ -201,8 +206,7 @@ Panel {
   function open() {
     refresh()
     if (service && previewCircledDates === null) {
-      service.ensureGrid(root.weeks)
-      service.refreshIfStale()
+      service.ensureGrid(root.weeks, root)
     }
     root.controller.show()
   }
@@ -230,7 +234,7 @@ Panel {
 
   function resync() {
     clock.resync()
-    if (service && previewCircledDates === null) service.refreshIfStale()
+    if (service && previewCircledDates === null) service.ensureGrid(root.weeks, root)
   }
 
   function goToToday() {
@@ -816,6 +820,16 @@ Panel {
                         font.family: root.contentFontFamily
                         font.pixelSize: Style.font.body
                         font.bold: dayCell.modelData.today || dayCell.isCircled
+                      }
+
+                      PlainText {
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        visible: dayCell.dayEvents.some(ev => ev.zoneUnresolved)
+                        text: "!"
+                        color: root.contentForeground
+                        font.pixelSize: Style.space(11)
+                        font.bold: true
                       }
 
                       MouseArea {

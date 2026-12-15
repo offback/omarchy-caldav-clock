@@ -6,6 +6,17 @@
 const fs = require('fs')
 const r = JSON.parse(fs.readFileSync(0, 'utf8'))
 if (process.argv.length !== 4 || process.argv[3] !== '--stdin' || r.caldavCalendarUrls[0] !== 'mock') process.exit(2)
-if (!r.action) console.log(JSON.stringify({ok:true,events:[],calendars:[{calendarUrl:'mock',name:'Sample',rights:{create:true}}],zone:r.resetCache?'Reset':'UTC'}))
+if (!r.action) {
+  const day = new Date(Date.parse(r.from) + 86400000).toISOString().slice(0, 10)
+  const marker = process.env.HOME + '/retry'
+  if (day === '2028-08-01' && !fs.existsSync(marker)) {
+    fs.writeFileSync(marker, '')
+    console.log(JSON.stringify({ok:false, code:'timeout'}))
+  } else {
+    const events = day === '2028-02-29' ? [] : [{key:day, dates:[day], title:day}]
+    const partial = day === '2028-04-01' ? {code:'calendar-failure', errors:[{href:'https://example.org/private/bad.ics'}]} : {}
+    console.log(JSON.stringify({ok:true,events,...partial,calendars:[{calendarUrl:'mock',name:'Sample',rights:{create:true}}],zone:r.resetCache?'Reset':'UTC'}))
+  }
+}
 else if (r.action === 'create' && r.draft.title === 'Example') console.log(JSON.stringify({ok:true,resetCache:true}))
 else process.exit(3)

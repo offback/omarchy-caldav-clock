@@ -36,7 +36,7 @@ function parseMultistatus(xml) {
     if (next && next.index < end.index) return { ok: false, error: 'Malformed DAV response', entries: [] }
     var part = xml.slice(start, end.index), success = /<(?:[\w.-]+:)?status\s*>\s*HTTP\/\S+\s+2\d\d\b/i.test(part)
     opener.lastIndex = closer.lastIndex
-    if (entries.length >= 500) return { ok: false, error: 'Response cap exceeded', entries: [] }
+    if (entries.length >= 500) return { ok: true, truncated: true, error: '', entries: entries }
     if (/<(?:[\w.-]+:)?propstat\b/i.test(part) && !/<(?:[\w.-]+:)?propstat\b[\s\S]*?<(?:[\w.-]+:)?status\s*>\s*HTTP\/\S+\s+2\d\d\b/i.test(part)) continue
     if (!success && /<(?:[\w.-]+:)?status\s*>/i.test(part)) continue
     var href = extract(part, 'href'); if (!href) continue

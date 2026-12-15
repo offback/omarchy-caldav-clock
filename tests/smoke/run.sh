@@ -36,5 +36,5 @@ if [ "$status" -eq 0 ] && grep -q 'Smoke passed' "$log"; then
   exit 0
 fi
 echo "smoke: FAILED (exit $status)"
-grep -E 'ERROR|WARN.*(unavailable|Failed)' "$log" | head -20 || tail -20 "$log"
+grep -E 'ERROR|WARN.*(unavailable|Failed|Error:)' "$log" | head -20 || tail -20 "$log"
 exit 1

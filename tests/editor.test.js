@@ -177,6 +177,33 @@ test('malformed and cross-origin resource hrefs report invalid-resource, not tra
   }
   assert.equal(f.calls.length, 0)
 })
+test('a BOM-prefixed resource syncs to the grid and loads in the editor', t => {
+  const f = fixture(t)
+  f.data = '\ufeff' + calendar
+  const result = f.go()
+  assert.equal(result.code, '')
+  assert.equal(result.events[0].title, f.go('load').draft.title)
+  assert.ok(result.events[0].dates.includes('2026-03-08'))
+})
+test('an implicit one-day DATE loads, updates and deletes with the original ETag', t => {
+  const f = fixture(t)
+  f.data = calendar.replace(/DTSTART:.*\r\nDTEND:.*/, 'DTSTART;VALUE=DATE:20260315')
+  assert.deepEqual(f.go().events[0].dates, ['2026-03-15'])
+  const loaded = f.go('load')
+  assert.ok(loaded.ok && loaded.canUpdate && loaded.canDelete, loaded.code)
+  assert.equal(loaded.draft.start, '2026-03-15')
+  assert.equal(loaded.draft.end, '2026-03-16')
+  assert.ok(f.go('update', {draft:{...loaded.draft, title:'Moved title'}}).ok)
+  const put = f.calls.at(-1)
+  assert.equal(put.condition, 'If-Match: "1"')
+  assert.match(put.body, /DTEND;VALUE=DATE:20260316\r\n/)
+  assert.match(put.body, /BEGIN:VALARM/)
+  assert.ok(f.go('delete', {confirmed:true}).ok)
+  assert.equal(f.calls.at(-1).method, 'DELETE')
+  assert.equal(f.calls.at(-1).condition, 'If-Match: "1"')
+  f.data = calendar.replace(/DTEND:.*\r\n/, '')
+  assert.equal(f.go('load').code, 'unsupported')
+})
 test('a BOM or a trailing blank line does not make an event view-only', t => {
   const f = fixture(t)
   for (const data of ['\ufeff' + calendar, calendar + '\r\n', calendar.replace(/\r\n$/, '\r\n\r\n')]) {

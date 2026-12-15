@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.3 — 2026-12-15
+
+- Scope snapshots to the configured account, revoke cached events on HTTP 401/403 and fetch collection metadata without enumerating members.
+- Separate recurrence history from the output limit. Match UTC overrides and exclusions by instant, and show moved all-day events on their actual dates.
+- Restore app-mode day clicks. Keep separate month snapshots for panels on different monitors, retry failed months on reopen, and only open the create form automatically for a known empty day.
+- Keep valid events visible when a resource cannot be parsed. Treat unsafe event links as display-only. Bound the time spent waiting on calendar servers.
+- Resolve event start and end zones independently. Preserve the first 500 entries of larger calendar reports and flag the result as incomplete.
+- Accept UTF-8 BOMs during sync and let the editor open one-day DATE events that omit DTEND.
+- Mark unresolved time zones in the grid, tooltips and day view. Ignore malformed circle preferences without changing which calendars sync.
+- Quote server-provided calendar names and URLs in setup so control characters cannot create extra prompt lines.
+- Setup preserves case in pasted day links, previews changes before saving and respects the configured ring colour.
+
 ## 1.1.2 — 2026-12-14
 
 Setup asks what a date click does before it asks for anything else.
